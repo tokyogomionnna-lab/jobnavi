@@ -2056,6 +2056,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             <button id="btn-calendar-month-today" title="今月を表示" style="background: none; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; padding: 2px 10px; font-size: 12px;">今月</button>
                             <!-- ★追加: 祝日の修正（計算で出る祝日と違う日を、アプリ側で直す） -->
                             <button id="btn-calendar-holiday-editor" title="祝日の判定が違う日を、ここで直せます" style="background: none; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; padding: 2px 10px; font-size: 12px;">祝日の修正</button>
+                            <!-- ★追加: 単日TODOの表示日を「登録日／完了日」で切り替える（完了日表示のときは外枠が緑になる） -->
+                            <button id="btn-calendar-todo-date-mode" type="button" style="background: none; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; padding: 2px 10px; font-size: 12px;">TODO表示: 登録日</button>
                         </div>
                         <!-- ★追加: 月カレンダーの検索（仕事の完了記録・TODOを全期間から探す） -->
                         <div id="calendar-month-search-row" style="display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-shrink: 0; flex-wrap: wrap;">
@@ -2065,7 +2067,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             <button type="button" class="calendar-search-kind" data-kind="todo">TODO</button>
                             <button type="button" id="btn-calendar-month-search-clear" class="calendar-search-kind" title="検索を解除" style="display: none;">× 解除</button>
                         </div>
-                        <div style="position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;">
+                        <div id="calendar-month-frame" style="position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; border: 3px solid transparent; border-radius: 8px; transition: border-color .15s;">
                             <div id="calendar-month-grid-wrap" style="flex: 1; min-height: 0; overflow: auto;">
                                 <div id="calendar-month-grid" style="font-size: 12px; width: 100%;"></div>
                             </div>
@@ -2206,8 +2208,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.20.1';
-    const APP_RELEASE_DATE = '2026-11-27';
+    const APP_VERSION = '1.21.0';
+    const APP_RELEASE_DATE = '2026-12-02';
     let db;
 
     const QUALITY_SETTINGS = {
@@ -16548,8 +16550,37 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
     // 祝日の修正とメモとゴミ箱は、最初に1回だけ読み込む（カレンダーを描く前にも、読み込み済みであることを保証できる）
     let calendarSettingsLoadPromise = null;
+    // ★追加: 月カレンダーでの単日TODOの表示日。'registered'=予定日(なければ登録日) / 'completed'=完了したものは完了日に表示（外枠が緑になる）。設定は保存されて次回も引き継ぐ
+    let calendarTodoDateMode = 'registered';
+    async function loadCalendarTodoDateMode() {
+        try {
+            const rec = await dbOp('appSettings', 'readonly', st => st.get('calendarTodoDateMode'));
+            calendarTodoDateMode = (rec && rec.value === 'completed') ? 'completed' : 'registered';
+        } catch (e) { calendarTodoDateMode = 'registered'; }
+    }
+    async function saveCalendarTodoDateMode() {
+        try { await dbOp('appSettings', 'readwrite', st => st.put({ key: 'calendarTodoDateMode', value: calendarTodoDateMode })); } catch (e) { /* 保存に失敗しても今回の表示には反映する */ }
+    }
+    // 単日TODOが月カレンダー上で表示される日(ms)。期間つきTODOには使わない（帯のまま）
+    function getCalendarTodoDisplayTs(todo) {
+        if (calendarTodoDateMode === 'completed' && todo.done && typeof todo.completedAt === 'number') return todo.completedAt;
+        return todo.scheduledAt || todo.createdAt;
+    }
+    function applyCalendarTodoDateModeUI() {
+        const completed = calendarTodoDateMode === 'completed';
+        const frame = document.getElementById('calendar-month-frame');
+        if (frame) { frame.style.borderColor = completed ? '#2a9d5c' : 'transparent'; frame.style.background = completed ? 'rgba(42,157,92,0.05)' : ''; }
+        const btn = document.getElementById('btn-calendar-todo-date-mode');
+        if (btn) {
+            btn.textContent = completed ? 'TODO表示: 完了日' : 'TODO表示: 登録日';
+            btn.style.borderColor = completed ? '#2a9d5c' : '#ccc';
+            btn.style.color = completed ? '#1d7a45' : '';
+            btn.style.fontWeight = completed ? 'bold' : '';
+            btn.title = completed ? '今は、完了したTODOを完了した日に表示しています。押すと登録日（予定日）の表示に戻ります' : '今は、TODOを予定日（なければ登録日）に表示しています。押すと、完了したものを完了日に表示します';
+        }
+    }
     function ensureCalendarSettingsLoaded() {
-        if (!calendarSettingsLoadPromise) calendarSettingsLoadPromise = Promise.all([loadHolidayOverrides(), loadCalendarNotes(), loadCalendarTrash()]).then(() => { updateTrashButtons(); });
+        if (!calendarSettingsLoadPromise) calendarSettingsLoadPromise = Promise.all([loadHolidayOverrides(), loadCalendarNotes(), loadCalendarTrash(), loadCalendarTodoDateMode()]).then(() => { updateTrashButtons(); });
         return calendarSettingsLoadPromise;
     }
 
@@ -17531,7 +17562,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 }
                 return;
             }
-            const effectiveTs = todo.scheduledAt || todo.createdAt;
+            const effectiveTs = getCalendarTodoDisplayTs(todo);
             if (!effectiveTs) return;
             const d = new Date(effectiveTs);
             if (d.getFullYear() === year && d.getMonth() === month && d.getDate() === day) {
@@ -18535,6 +18566,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const gridWrap = document.getElementById('calendar-month-grid-wrap');
         if (!label || !grid) return;
         await ensureCalendarSettingsLoaded(); // ★追加: 祝日の修正・メモの読み込みが終わっていることを保証する
+        applyCalendarTodoDateModeUI();
         // ★追加: モーダルや月カレンダー自体が非表示の間に描画すると、コンテナの高さが0として計算されてしまい、
         // （フローティング側の操作などをきっかけに）次に表示した時までレイアウトが崩れたまま残ってしまう不具合があった。
         // 非表示の間はここで描画自体をスキップし、実際に表示される時（openCalendarModal/タブ切り替え）に
@@ -18637,7 +18669,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     });
                     return;
                 }
-                const effectiveTs = todo.scheduledAt || todo.createdAt;
+                const effectiveTs = getCalendarTodoDisplayTs(todo);
                 if (!effectiveTs) return;
                 const d = new Date(effectiveTs);
                 if (d.getFullYear() === year && d.getMonth() === month) {
@@ -18944,7 +18976,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 todos.forEach(t => {
                     if (!matches(t.text)) return;
                     const hasPeriod = typeof t.periodStart === 'number' && typeof t.periodEnd === 'number';
-                    const ts = hasPeriod ? t.periodStart : (t.scheduledAt || t.createdAt); // 月カレンダー上で表示される日と同じ基準
+                    const ts = hasPeriod ? t.periodStart : getCalendarTodoDisplayTs(t); // 月カレンダー上で表示される日と同じ基準
                     if (typeof ts !== 'number') return;
                     const subs = [];
                     if (hasPeriod) subs.push(`期間 ${formatCalendarDate(t.periodStart)}〜${formatCalendarDate(t.periodEnd)}`);
@@ -19527,6 +19559,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (yearlyWrap) yearlyWrap.style.display = 'none';
             if (monthViewWrap) monthViewWrap.style.display = 'flex';
             renderCalendarMonthView();
+        });
+        // ★追加: 月カレンダーでの単日TODOの表示日を「登録日／完了日」で切り替える（保存して次回も引き継ぐ）
+        const btnTodoDateMode = document.getElementById('btn-calendar-todo-date-mode');
+        if (btnTodoDateMode) btnTodoDateMode.addEventListener('click', async () => {
+            calendarTodoDateMode = calendarTodoDateMode === 'completed' ? 'registered' : 'completed';
+            applyCalendarTodoDateModeUI();
+            await saveCalendarTodoDateMode();
+            if (calendarViewMode === 'monthly') renderCalendarMonthView();
         });
         // ★追加: 月カレンダーの月送り
         // ★追加: 月カレンダーの検索欄・絞り込み・解除ボタン

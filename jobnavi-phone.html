@@ -99,6 +99,10 @@ nav button.active{ color:var(--accent); font-weight:bold; }
 .weeks.slide1{ animation:slideL .22s ease-out; } .weeks.slide-1{ animation:slideR .22s ease-out; }
 @keyframes slideL{ from{ transform:translateX(40px); opacity:.3; } to{ transform:none; opacity:1; } }
 @keyframes slideR{ from{ transform:translateX(-40px); opacity:.3; } to{ transform:none; opacity:1; } }
+.modebar{ padding:0 12px 6px; display:flex; }
+.btn.modeon{ border-color:#2a9d5c; color:#1d7a45; font-weight:bold; }
+.mframe{ margin:0 2px; border:3px solid transparent; border-radius:10px; transition:border-color .15s; }
+.mframe.on{ border-color:#2a9d5c; background:rgba(42,157,92,.06); }
 .grouphead{ border:1px solid var(--line); background:var(--card); border-radius:10px; padding:9px 12px; font-size:14px; text-align:left; min-height:40px; margin-top:2px; }
 .searchbox{ padding:2px 12px 6px; } .searchbox input{ min-height:38px; padding:6px 10px; }
 .tabs{ display:flex; gap:6px; padding:8px 12px 4px; overflow-x:auto; }
@@ -170,7 +174,7 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.5.0';
+const PHONE_VERSION = '1.6.0';
 const PHONE_RELEASE = '2026-11-27';
 
 // ======== PCアプリ(Gomi Jobnavi)から、そのまま取り込んだ計算ルール ========
@@ -859,6 +863,9 @@ let viewDate = new Date(); viewDate.setDate(1);
 let tab = 'month', todoTab = 'pending';
 const doneOpenKeys = new Set();
 let swipeDir = 0;
+// 月カレンダーでの単日TODOの表示日: 'registered'=予定日(なければ登録日) / 'completed'=完了したものは完了日。スマホに保存して次回も引き継ぐ（同期はしない）
+let todoDateMode = (() => { try { return localStorage.getItem('jobnaviDateMode') === 'completed' ? 'completed' : 'registered'; } catch (e) { return 'registered'; } })();
+function todoDisplayTs(t) { return (todoDateMode === 'completed' && t.done && typeof t.completedAt === 'number') ? t.completedAt : (t.scheduledAt || t.createdAt); }
 let showHistory = false, jobQ = '', todoQ = '';
 const normQ = s => String(s || '').normalize('NFKC').toLowerCase();
 const matchQ = (s, q) => !q || normQ(s).includes(normQ(q).trim());
@@ -907,7 +914,7 @@ function buildMonthData(year, month) {
       bars.push({ kind: 'todo', id: t.id, text: t.text, done: t.done, startDay: new Date(a).getDate(), endDay: new Date(b).getDate(), trueStart: a === t.periodStart });
       return;
     }
-    const ts = t.scheduledAt || t.createdAt; if (!ts) return;
+    const ts = todoDisplayTs(t); if (!ts) return;
     const d = new Date(ts);
     if (d.getFullYear() === year && d.getMonth() === month) add(d.getDate(), { type: 'todo', id: t.id, label: t.text || '', done: t.done, todo: t });
   });
@@ -932,7 +939,12 @@ function renderMonth(main) {
     h('div', { class: 'title' }, `${year}年${month + 1}月`),
     h('button', { class: 'btn', disabled: isCur, onclick: () => { viewDate = new Date(); viewDate.setDate(1); render(); } }, '今月'),
     h('button', { class: 'btn', 'aria-label': '次の月', onclick: () => { viewDate = new Date(year, month + 1, 1); render(); } }, icon('chevR', 18))));
-  main.append(h('div', { class: 'dow' }, ['日', '月', '火', '水', '木', '金', '土'].map(d => h('span', null, d))));
+  const completedMode = todoDateMode === 'completed';
+  main.append(h('div', { class: 'modebar' }, h('button', { type: 'button', class: 'btn small' + (completedMode ? ' modeon' : ''), 'aria-pressed': completedMode ? 'true' : 'false',
+    onclick: () => { todoDateMode = completedMode ? 'registered' : 'completed'; try { localStorage.setItem('jobnaviDateMode', todoDateMode); } catch (e) { /* 保存できなくても今回は反映 */ } render(); } },
+    completedMode ? 'TODO表示: 完了日' : 'TODO表示: 登録日')));
+  const mframe = h('div', { class: 'mframe' + (completedMode ? ' on' : '') });
+  mframe.append(h('div', { class: 'dow' }, ['日', '月', '火', '水', '木', '金', '土'].map(d => h('span', null, d))));
   const first = new Date(year, month, 1), startW = first.getDay(), dim = new Date(year, month + 1, 0).getDate();
   const weeks = Math.ceil((startW + dim) / 7);
   // 日をまたぐ予定(期間のTODO・メモ)は、週ごとに「1本の帯」としてつなげて描く（日ごとに分けない）
@@ -994,7 +1006,8 @@ function renderMonth(main) {
     }
     weeksEl.append(weekEl);
   }
-  main.append(weeksEl);
+  mframe.append(weeksEl);
+  main.append(mframe);
   main.append(h('div', { class: 'legend' },
     h('span', null, h('i', { style: 'background:var(--job)' }), '仕事の完了'), h('span', null, h('i', { style: 'background:var(--todo)' }), 'TODO・期間'),
     h('span', null, h('i', { style: 'background:var(--memo)' }), 'メモ'), h('span', null, h('i', { style: 'background:transparent;border:1px dashed var(--sub)' }), '繰り返しの予定')));
@@ -1021,7 +1034,7 @@ function openDay(d) {
     const notes = getCalendarNotesForDay(y, m, day);
     const { bars } = buildMonthData(y, m);
     const periods = bars.filter(b => b.kind === 'todo' && b.id && b.startDay <= day && day <= b.endDay);
-    const todosToday = Object.values(S.todos).filter(t => { if (t.periodStart && t.periodEnd) return false; const ts = t.scheduledAt || t.createdAt; if (!ts) return false; const dd = new Date(ts); return dd.getFullYear() === y && dd.getMonth() === m && dd.getDate() === day; }).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    const todosToday = Object.values(S.todos).filter(t => { if (t.periodStart && t.periodEnd) return false; const ts = todoDisplayTs(t); if (!ts) return false; const dd = new Date(ts); return dd.getFullYear() === y && dd.getMonth() === m && dd.getDate() === day; }).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
     const todoCard = h('div', { class: 'card todo' }, h('h3', null, 'TODO'));
     periods.forEach(p => { const t = S.todos[p.id]; if (t) todoCard.append(todoRow(t, builder)); });
     todosToday.forEach(t => todoCard.append(todoRow(t, builder)));
