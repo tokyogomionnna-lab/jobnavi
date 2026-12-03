@@ -174,7 +174,7 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.6.0';
+const PHONE_VERSION = '1.6.1';
 const PHONE_RELEASE = '2026-11-27';
 
 // ======== PCアプリ(Gomi Jobnavi)から、そのまま取り込んだ計算ルール ========
@@ -491,7 +491,9 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
         if (todo.periodStart) {
             return todo.periodStart <= Date.now();
         }
-        return !(todo.recurrence && todo.scheduledAt && todo.scheduledAt > Date.now());
+        // ★変更: 繰り返しTODOは「予定日が今日になったら」TODO一覧に出す（時刻が先でも、日付が今日ならTODOに出る）。明日以降のものは「予定」のまま
+        const endOfToday = new Date(); endOfToday.setHours(23, 59, 59, 999);
+        return !(todo.recurrence && todo.scheduledAt && todo.scheduledAt > endOfToday.getTime());
     }
 
     function getEntryActiveMonthSet(entry) {
@@ -1682,6 +1684,9 @@ document.addEventListener('visibilitychange', () => {
   if (S.cfg && (!syncStatus.at || Date.now() - syncStatus.at > SYNC_MIN_GAP_MS)) syncNow();
 });
 window.addEventListener('pagehide', () => { flushState(); });
+// 日付が変わったとき（0時を過ぎたとき）に、TODO・予定の区分や月カレンダーを更新する
+let lastDayKey = new Date().toDateString();
+setInterval(() => { const k = new Date().toDateString(); if (k !== lastDayKey) { lastDayKey = k; render(); } }, 60000);
 window.addEventListener('online', () => { if (S.cfg) syncNow(); });
 
 // ---- 同期の設定画面 ----
