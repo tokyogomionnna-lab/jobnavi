@@ -2208,7 +2208,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.21.1';
+    const APP_VERSION = '1.22.0';
     const APP_RELEASE_DATE = '2026-12-03';
     let db;
 
@@ -10719,6 +10719,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         };
         if (typeof todo.sourceRef === 'string') result.sourceRef = todo.sourceRef;
         if (typeof todo.recurrenceNominalAt === 'number') result.recurrenceNominalAt = todo.recurrenceNominalAt; // ★追加: 休日の補正前の本来の日付
+        { const bc = normalizeTodoBarColor(todo.color); if (bc) result.color = bc; } // ★追加: 帯の色
         if (todo.showFromMonthStart === true) result.showFromMonthStart = true; // ★追加: 月カレンダーから追加した印(その月になるまで予定に入る)
         return result;
     }
@@ -16942,7 +16943,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 createdAt: Date.now(),
                 completedAt: null,
                 scheduledAt: null,
-                recurrence: nextRecurrence
+                recurrence: nextRecurrence,
+                ...todoColorField(todo.color)
             };
             if (isMonthlyPeriod) {
                 const d = new Date(nextMs);
@@ -17002,6 +17004,19 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: 繰り返し設定モーダルを（無ければ）生成する
     // ★修正: 中央に大きく出るモーダルではなく、🔁アイコンのすぐ近くに出る小さなポップアップに変更
     // （項目数が多いため、ポップアップ内でスクロールできるようにしてある）
+    // ★追加: TODOの帯の色（既定=青。他の5色は、仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
+    const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
+    const TODO_BAR_COLORS = [
+        { value: '#ffb870', name: 'オレンジ' },
+        { value: '#cdb4f0', name: '紫' },
+        { value: '#6fd6cf', name: '青緑' },
+        { value: '#cfd3da', name: 'グレー' },
+        { value: '#dcc09a', name: '茶' }
+    ];
+    function normalizeTodoBarColor(c) { return TODO_BAR_COLORS.some(x => x.value === c) ? c : null; } // 既定色・不正値はnull(=既定)
+    function todoBarColorOf(todo) { return (todo && normalizeTodoBarColor(todo.color)) || TODO_DEFAULT_BAR_COLOR; }
+    function todoColorField(color) { const c = normalizeTodoBarColor(color); return c ? { color: c } : {}; } // 保存用(既定なら持たない)
+
     function ensureRecurrenceModal() {
         let popup = document.getElementById('recurrence-popup');
         if (popup) return popup;
@@ -17019,6 +17034,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 <label style="display:block; font-weight:bold; margin-bottom:4px;">日時（任意）</label>
                 <input type="datetime-local" id="recurrence-datetime" style="width:100%; padding:6px; border:1px solid #ccc; border-radius:4px; box-sizing:border-box;">
                 <div style="font-size:11px; color:#999; margin-top:4px;">予定の日時です。空なら、登録した日に出ます。</div>
+            </div>
+
+            <div id="recurrence-color-row" style="display:none; margin-bottom:12px;">
+                <label style="display:block; font-weight:bold; margin-bottom:4px;">帯の色</label>
+                <div id="recurrence-color-swatches" style="display:flex; gap:6px; align-items:center;"></div>
             </div>
 
             <label style="display:block; font-weight:bold; margin-bottom:4px;">繰り返しタイプ</label>
@@ -17304,11 +17324,25 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             }
             const cb = recurrenceModalOnSave;
             closeRecurrenceModal();
-            if (cb) cb({ recurrence, periodStart, periodEnd, scheduledAt: chosenScheduledAt });
+            if (cb) cb({ recurrence, periodStart, periodEnd, scheduledAt: chosenScheduledAt, color: chosenBarColor });
         });
 
         // 開いた時に外から状態を差し込めるよう、公開関数をpopupに紐づけておく
         // state: { recurrence, periodStart, periodEnd }
+        let chosenBarColor = null;
+        const colorSwatchesEl = popup.querySelector('#recurrence-color-swatches');
+        const renderColorSwatches = () => {
+            colorSwatchesEl.innerHTML = '';
+            [{ value: null, name: '標準(青)', css: TODO_DEFAULT_BAR_COLOR }].concat(TODO_BAR_COLORS.map(c => ({ value: c.value, name: c.name, css: c.value }))).forEach(c => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.title = c.name;
+                const sel = chosenBarColor === c.value;
+                b.style.cssText = `width:26px; height:26px; border-radius:6px; cursor:pointer; padding:0; background:${c.css}; border:${sel ? '3px solid #222' : '1px solid #999'}; box-sizing:border-box;`;
+                b.addEventListener('click', () => { chosenBarColor = c.value; renderColorSwatches(); });
+                colorSwatchesEl.appendChild(b);
+            });
+        };
         popup._setState = (state, fallbackAnchorDate) => {
             const recurrence = (state && state.recurrence) || null;
             const t = recurrence ? recurrence.type : 'none';
@@ -17343,6 +17377,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             const withDt = !!(state && state.withDatetime);
             popup.querySelector('#recurrence-datetime-row').style.display = withDt ? 'block' : 'none';
             popup.querySelector('#recurrence-datetime').value = (withDt && state.scheduledAt) ? toDatetimeLocalValue(state.scheduledAt) : '';
+            popup.querySelector('#recurrence-color-row').style.display = withDt ? 'block' : 'none';
+            chosenBarColor = normalizeTodoBarColor(state && state.color);
+            renderColorSwatches();
             popup.querySelector('h3').textContent = withDt ? '日付・期間・繰り返し' : '繰り返し設定';
             refreshVisibility();
         };
@@ -17481,7 +17518,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 idx++; baseMs = nominal;
                 const shown = monthlyAdjust ? adjustMonthlyOccurrence(nominal, rec) : nominal;
                 if (shown >= monthStart && shown <= monthEnd && shown >= todayStart.getTime()) {
-                    result.push({ text: latest.text, ts: shown, seriesId: rec.seriesId, occurrenceIndex: idx });
+                    result.push({ text: latest.text, color: todoBarColorOf(latest), ts: shown, seriesId: rec.seriesId, occurrenceIndex: idx });
                 }
             }
         });
@@ -17887,7 +17924,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const todoAddBtn = mkAddBtn();
         // 日付・期間・繰り返しのボタン（TODOの入力欄と同じ。日付は、この日が最初から入っている）
         const dayStartMs = new Date(year, month, day, 0, 0, 0, 0).getTime();
-        let dayPending = { recurrence: null, periodStart: null, periodEnd: null, scheduledAt: null };
+        let dayPending = { recurrence: null, periodStart: null, periodEnd: null, scheduledAt: null, color: null };
         const todoDateBtn = document.createElement('button');
         todoDateBtn.type = 'button';
         todoDateBtn.innerHTML = CALENDAR_BUTTON_ICON_SVG;
@@ -17895,8 +17932,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const updateTodoDateBtn = () => applyScheduleButtonStyle(todoDateBtn, dayPending, '日付・期間・繰り返しを設定（指定しないと、この日の予定になります）');
         updateTodoDateBtn();
         todoDateBtn.addEventListener('click', () => {
-            openRecurrenceModal({ recurrence: dayPending.recurrence, periodStart: dayPending.periodStart, periodEnd: dayPending.periodEnd, scheduledAt: dayPending.scheduledAt || dayStartMs, withDatetime: true }, (r) => {
-                dayPending = { recurrence: r.recurrence, periodStart: r.periodStart, periodEnd: r.periodEnd, scheduledAt: r.scheduledAt };
+            openRecurrenceModal({ recurrence: dayPending.recurrence, periodStart: dayPending.periodStart, periodEnd: dayPending.periodEnd, scheduledAt: dayPending.scheduledAt || dayStartMs, color: dayPending.color, withDatetime: true }, (r) => {
+                dayPending = { recurrence: r.recurrence, periodStart: r.periodStart, periodEnd: r.periodEnd, scheduledAt: r.scheduledAt, color: r.color };
                 updateTodoDateBtn();
             }, todoDateBtn, dayPending.scheduledAt || dayStartMs);
         });
@@ -17910,7 +17947,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const initial = resolveInitialSchedule(dayPending.recurrence, hasPeriodForDay ? null : (dayPending.scheduledAt || dayStartMs), hasPeriodForDay);
                 const scheduledAt = initial.scheduledAt;
                 const recurrenceForDay = dayPending.recurrence ? { ...dayPending.recurrence, anchorDate: scheduledAt || dayPending.recurrence.anchorDate || Date.now() } : null;
-                await dbOp('calendarTodos', 'readwrite', st => st.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence: recurrenceForDay, periodStart: dayPending.periodStart, periodEnd: dayPending.periodEnd, ...(initial.nominalAt ? { recurrenceNominalAt: initial.nominalAt } : {}), ...((!recurrenceForDay && !hasPeriodForDay) ? { showFromMonthStart: true } : {}) }));
+                await dbOp('calendarTodos', 'readwrite', st => st.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence: recurrenceForDay, periodStart: dayPending.periodStart, periodEnd: dayPending.periodEnd, ...(initial.nominalAt ? { recurrenceNominalAt: initial.nominalAt } : {}), ...((!recurrenceForDay && !hasPeriodForDay) ? { showFromMonthStart: true } : {}), ...todoColorField(dayPending.color) }));
                 if (typeof renderQuickTodoListPopup === 'function') renderQuickTodoListPopup(); // フローティング側の一覧も更新する
                 await refreshInPlace();
                 setTimeout(() => { const again = document.querySelector('.calendar-day-detail-popup input[data-day-add-todo]'); if (again) again.focus(); }, 0);
@@ -18648,6 +18685,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 periodBars.push({
                     id: matchedTodo ? matchedTodo.id : null, // 実データが無い先の月は投影のみ（idが無い＝編集対象なし）
                     text: matchedTodo ? matchedTodo.text : series.text,
+                    color: todoBarColorOf(matchedTodo || series.records[0]),
                     done: matchedTodo ? matchedTodo.done : false,
                     createdAt: matchedTodo ? matchedTodo.createdAt : null, // ★追加: 詳細ポップアップの「登録:」表示用
                     completedAt: matchedTodo ? matchedTodo.completedAt : null, // ★追加: 詳細ポップアップの「完了日時」表示用
@@ -18671,6 +18709,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     periodBars.push({
                         id: todo.id,
                         text: todo.text,
+                        color: todoBarColorOf(todo),
                         done: todo.done,
                         createdAt: todo.createdAt, // ★追加: 詳細ポップアップの「登録:」表示用
                         completedAt: todo.completedAt, // ★追加: 詳細ポップアップの「完了日時」表示用
@@ -18689,7 +18728,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (d.getFullYear() === year && d.getMonth() === month) {
                     const day = d.getDate();
                     if (!dayMap[day]) dayMap[day] = [];
-                    dayMap[day].push({ type: 'todo', id: todo.id, label: (todo.text || '').slice(0, 4), color: '#a8c8ec', done: todo.done, fullName: todo.text, createdAt: todo.createdAt, completedAt: todo.completedAt, scheduledAt: todo.scheduledAt });
+                    dayMap[day].push({ type: 'todo', id: todo.id, label: (todo.text || '').slice(0, 4), color: todoBarColorOf(todo), done: todo.done, fullName: todo.text, createdAt: todo.createdAt, completedAt: todo.completedAt, scheduledAt: todo.scheduledAt });
                 }
             });
 
@@ -18716,7 +18755,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             computeProjectedRecurringTodos(todos, year, month).forEach(pr => {
                 const pd = new Date(pr.ts).getDate();
                 if (!dayMap[pd]) dayMap[pd] = [];
-                dayMap[pd].push({ type: 'todo', id: null, label: (pr.text || '').slice(0, 4), color: 'transparent', done: false, projected: true, fullName: pr.text, scheduledAt: pr.ts });
+                dayMap[pd].push({ type: 'todo', id: null, label: (pr.text || '').slice(0, 4), color: 'transparent', barColor: pr.color, done: false, projected: true, fullName: pr.text, scheduledAt: pr.ts });
             });
 
             // ★追加: TODOリストには「予定日が来たものだけ」しか出さなくなったため、月カレンダー上でも同様に消えてしまっていた。
@@ -18881,8 +18920,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             tag.style.cssText = `font-size:10px; background:${item.color}; color:#1a1a1a; border-radius:2px; padding:1px 2px; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; ${(item.done || item.type === 'job') ? 'text-decoration:line-through; opacity:0.7;' : ''}`; // ★修正: 仕事カレンダーの「完了」タグにも、TODOの完了と同じ横線を付ける(仕事の完了タグは完了済みの印を持たないため種別で判定)
                             if (item.projected) { // 先読み表示(まだ実際のTODOが無い)は、透明な背景と点線で区別する
                                 const dark = document.body.classList.contains('theme-blueprint');
-                                tag.style.border = `1px dashed ${dark ? '#4a7fb8' : '#6f9bd1'}`;
-                                tag.style.color = dark ? '#9fc3e6' : '#3d6fa8';
+                                tag.style.border = `1px dashed ${item.barColor ? '#888' : (dark ? '#4a7fb8' : '#6f9bd1')}`;
+                                tag.style.color = item.barColor ? (dark ? '#ddd' : '#444') : (dark ? '#9fc3e6' : '#3d6fa8');
+                                if (item.barColor) tag.style.background = item.barColor + '66';
                                 tag.title = '繰り返しの先読み表示（前の回を完了すると、実際のTODOとして作られます）';
                             }
                             tagGrid.appendChild(tag);
@@ -18916,7 +18956,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     // ★本当の開始日・終了日にあたる端だけ丸め、週や月をまたいで切れている端は四角いままにする
                     const leftRadius = bar.segShowsTrueStart ? '6px' : '0';
                     const rightRadius = bar.segShowsTrueEnd ? '6px' : '0';
-                    barDiv.style.cssText = `position:absolute; left:${leftPct}%; width:${widthPct}%; top:${topPx}px; height:${BAR_HEIGHT}px; line-height:${BAR_HEIGHT}px; background:${bar.kind === 'note' ? '#ffe08a' : '#a8c8ec'}; color:${bar.kind === 'note' ? '#5b4300' : '#1a1a1a'}; font-size:10px; padding:0 4px; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:${leftRadius} ${rightRadius} ${rightRadius} ${leftRadius}; cursor:pointer; z-index:1; ${bar.done ? 'text-decoration:line-through; opacity:0.7;' : ''}${bar.kind === 'note' && bar.past ? 'opacity:0.55;' : ''}`;
+                    barDiv.style.cssText = `position:absolute; left:${leftPct}%; width:${widthPct}%; top:${topPx}px; height:${BAR_HEIGHT}px; line-height:${BAR_HEIGHT}px; background:${bar.kind === 'note' ? '#ffe08a' : (bar.color || '#a8c8ec')}; color:${bar.kind === 'note' ? '#5b4300' : '#1a1a1a'}; font-size:10px; padding:0 4px; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:${leftRadius} ${rightRadius} ${rightRadius} ${leftRadius}; cursor:pointer; z-index:1; ${bar.done ? 'text-decoration:line-through; opacity:0.7;' : ''}${bar.kind === 'note' && bar.past ? 'opacity:0.55;' : ''}`;
                     barDiv.title = bar.kind === 'note' ? `メモ: ${bar.text}` : bar.text;
                     barDiv.addEventListener('click', (e) => {
                         e.stopPropagation();
@@ -19175,8 +19215,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         dateIcon.title = scheduleParts.length > 0 ? scheduleParts.join(' ／ ') + '（クリックで変更）' : '日付・期間・繰り返しを設定（クリック）';
         dateIcon.style.cssText = `cursor:pointer; flex-shrink:0; display:flex; color:${scheduleParts.length > 0 ? '#0056b3' : '#bbb'};`;
         dateIcon.addEventListener('click', () => {
-            openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt }) => {
+            openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, color: todo.color, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt, color }) => {
                 try {
+                    if (normalizeTodoBarColor(color)) todo.color = color; else delete todo.color;
                     todo.recurrence = recurrence;
                     todo.periodStart = periodStart;
                     todo.periodEnd = periodEnd;
@@ -19446,6 +19487,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         let pendingTodoRecurrence = null; // 追加フォームで設定中（まだ保存前）の繰り返し設定
         let pendingTodoPeriodStart = null; // 追加フォームで設定中（まだ保存前）の期間
         let pendingTodoPeriodEnd = null;
+        let pendingTodoColor = null;
         function updateTodoRecurrenceButtonStyle() {
             if (!btnTodoSetRecurrence) return;
             applyScheduleButtonStyle(btnTodoSetRecurrence, {
@@ -19457,7 +19499,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         if (btnTodoSetRecurrence) {
             btnTodoSetRecurrence.addEventListener('click', () => {
                 const currentDt = todoDatetimeInput && todoDatetimeInput.value ? new Date(todoDatetimeInput.value).getTime() : null;
-                openRecurrenceModal({ recurrence: pendingTodoRecurrence, periodStart: pendingTodoPeriodStart, periodEnd: pendingTodoPeriodEnd, scheduledAt: currentDt, withDatetime: true }, ({ recurrence, periodStart, periodEnd, scheduledAt }) => {
+                openRecurrenceModal({ recurrence: pendingTodoRecurrence, periodStart: pendingTodoPeriodStart, periodEnd: pendingTodoPeriodEnd, scheduledAt: currentDt, color: pendingTodoColor, withDatetime: true }, ({ recurrence, periodStart, periodEnd, scheduledAt, color }) => {
+                    pendingTodoColor = color || null;
                     pendingTodoRecurrence = recurrence;
                     pendingTodoPeriodStart = periodStart;
                     pendingTodoPeriodEnd = periodEnd;
@@ -19497,7 +19540,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const scheduledAt = initialSchedule.scheduledAt;
                 // ★追加: 繰り返し設定があれば、その基準日時(anchorDate)を実際の予定日時に合わせてから保存する
                 const recurrence = pendingTodoRecurrence ? { ...pendingTodoRecurrence, anchorDate: scheduledAt || pendingTodoRecurrence.anchorDate || Date.now() } : null;
-                await dbOp('calendarTodos', 'readwrite', s => s.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence, periodStart: pendingTodoPeriodStart, periodEnd: pendingTodoPeriodEnd, ...(initialSchedule.nominalAt ? { recurrenceNominalAt: initialSchedule.nominalAt } : {}) }));
+                await dbOp('calendarTodos', 'readwrite', s => s.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence, periodStart: pendingTodoPeriodStart, periodEnd: pendingTodoPeriodEnd, ...todoColorField(pendingTodoColor), ...(initialSchedule.nominalAt ? { recurrenceNominalAt: initialSchedule.nominalAt } : {}) }));
                 todoInput.value = '';
                 if (todoDatetimeInput) {
                     todoDatetimeInput.value = '';
@@ -19506,6 +19549,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 pendingTodoRecurrence = null; // ★追加: 追加後は繰り返し設定ボタンをリセットする
                 pendingTodoPeriodStart = null;
                 pendingTodoPeriodEnd = null;
+                pendingTodoColor = null;
                 updateTodoRecurrenceButtonStyle();
                 renderCalendarTodos();
                 updateCalendarBadge();
@@ -19944,8 +19988,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 dateIcon.title = scheduleParts.length > 0 ? scheduleParts.join(' ／ ') + '（クリックで変更）' : '日付・期間・繰り返しを設定（クリック）';
                 dateIcon.style.cssText = `cursor:pointer; flex-shrink:0; display:flex; color:${scheduleParts.length > 0 ? '#0056b3' : '#bbb'};`;
                 dateIcon.addEventListener('click', () => {
-                    openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt }) => {
+                    openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, color: todo.color, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt, color }) => {
                         try {
+                            if (normalizeTodoBarColor(color)) todo.color = color; else delete todo.color;
                             todo.recurrence = recurrence;
                             todo.periodStart = periodStart;
                             todo.periodEnd = periodEnd;
@@ -20374,6 +20419,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         let pendingQuickTodoRecurrence = null; // クイック追加フォームで設定中（まだ保存前）の繰り返し設定
         let pendingQuickTodoPeriodStart = null; // クイック追加フォームで設定中（まだ保存前）の期間
         let pendingQuickTodoPeriodEnd = null;
+        let pendingQuickTodoColor = null;
         function updateQuickTodoRecurrenceButtonStyle() {
             if (!btnSetRecurrence) return;
             applyScheduleButtonStyle(btnSetRecurrence, {
@@ -20385,7 +20431,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         if (btnSetRecurrence) {
             btnSetRecurrence.addEventListener('click', () => {
                 const currentDt = datetimeInput && datetimeInput.value ? new Date(datetimeInput.value).getTime() : null;
-                openRecurrenceModal({ recurrence: pendingQuickTodoRecurrence, periodStart: pendingQuickTodoPeriodStart, periodEnd: pendingQuickTodoPeriodEnd, scheduledAt: currentDt, withDatetime: true }, ({ recurrence, periodStart, periodEnd, scheduledAt }) => {
+                openRecurrenceModal({ recurrence: pendingQuickTodoRecurrence, periodStart: pendingQuickTodoPeriodStart, periodEnd: pendingQuickTodoPeriodEnd, scheduledAt: currentDt, color: pendingQuickTodoColor, withDatetime: true }, ({ recurrence, periodStart, periodEnd, scheduledAt, color }) => {
+                    pendingQuickTodoColor = color || null;
                     pendingQuickTodoRecurrence = recurrence;
                     pendingQuickTodoPeriodStart = periodStart;
                     pendingQuickTodoPeriodEnd = periodEnd;
@@ -20451,7 +20498,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const scheduledAt = initialSchedule.scheduledAt;
                     // ★追加: 繰り返し設定があれば、その基準日時(anchorDate)を実際の予定日時に合わせてから保存する
                     const recurrence = pendingQuickTodoRecurrence ? { ...pendingQuickTodoRecurrence, anchorDate: scheduledAt || pendingQuickTodoRecurrence.anchorDate || Date.now() } : null;
-                    await dbOp('calendarTodos', 'readwrite', s => s.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence, periodStart: pendingQuickTodoPeriodStart, periodEnd: pendingQuickTodoPeriodEnd, ...(initialSchedule.nominalAt ? { recurrenceNominalAt: initialSchedule.nominalAt } : {}) }));
+                    await dbOp('calendarTodos', 'readwrite', s => s.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence, periodStart: pendingQuickTodoPeriodStart, periodEnd: pendingQuickTodoPeriodEnd, ...todoColorField(pendingQuickTodoColor), ...(initialSchedule.nominalAt ? { recurrenceNominalAt: initialSchedule.nominalAt } : {}) }));
                     input.value = '';
                     if (datetimeInput) {
                         datetimeInput.value = '';
@@ -20460,6 +20507,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     pendingQuickTodoRecurrence = null; // ★追加: 追加後は繰り返し設定ボタンをリセットする
                     pendingQuickTodoPeriodStart = null;
                     pendingQuickTodoPeriodEnd = null;
+                    pendingQuickTodoColor = null;
                     updateQuickTodoRecurrenceButtonStyle();
                     // ★追加: カレンダーモーダルが開いていれば、TODOリスト・バッジ・月カレンダーもその場で反映する
                     renderCalendarTodos();

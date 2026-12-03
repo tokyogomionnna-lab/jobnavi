@@ -174,8 +174,17 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.6.1';
+const PHONE_VERSION = '1.7.0';
 const PHONE_RELEASE = '2026-12-03';
+// TODOの帯の色（PC版と同じ。既定=青。他の5色は仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
+const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
+const TODO_BAR_COLORS = [
+  { value: '#ffb870', name: 'オレンジ' }, { value: '#cdb4f0', name: '紫' }, { value: '#6fd6cf', name: '青緑' },
+  { value: '#cfd3da', name: 'グレー' }, { value: '#dcc09a', name: '茶' }
+];
+function normalizeTodoBarColor(c) { return TODO_BAR_COLORS.some(x => x.value === c) ? c : null; }
+function todoBarColorOf(todo) { return (todo && normalizeTodoBarColor(todo.color)) || TODO_DEFAULT_BAR_COLOR; }
+function todoColorField(color) { const c = normalizeTodoBarColor(color); return c ? { color: c } : {}; }
 
 // ======== PCアプリ(Gomi Jobnavi)から、そのまま取り込んだ計算ルール ========
 // 祝日・繰り返し・実施月の判定・同期データの検査は、PCと同じコードを使います（PCと判定がずれないようにするため）
@@ -475,7 +484,7 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
                 idx++; baseMs = nominal;
                 const shown = monthlyAdjust ? adjustMonthlyOccurrence(nominal, rec) : nominal;
                 if (shown >= monthStart && shown <= monthEnd && shown >= todayStart.getTime()) {
-                    result.push({ text: latest.text, ts: shown, seriesId: rec.seriesId, occurrenceIndex: idx });
+                    result.push({ text: latest.text, color: todoBarColorOf(latest), ts: shown, seriesId: rec.seriesId, occurrenceIndex: idx });
                 }
             }
         });
@@ -572,6 +581,7 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
         };
         if (typeof todo.sourceRef === 'string') result.sourceRef = todo.sourceRef;
         if (typeof todo.recurrenceNominalAt === 'number') result.recurrenceNominalAt = todo.recurrenceNominalAt; // ★追加: 休日の補正前の本来の日付
+        { const bc = normalizeTodoBarColor(todo.color); if (bc) result.color = bc; } // ★追加: 帯の色
         if (todo.showFromMonthStart === true) result.showFromMonthStart = true; // ★追加: 月カレンダーから追加した印(その月になるまで予定に入る)
         return result;
     }
@@ -735,7 +745,8 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
                 createdAt: Date.now(),
                 completedAt: null,
                 scheduledAt: null,
-                recurrence: nextRecurrence
+                recurrence: nextRecurrence,
+                ...todoColorField(todo.color)
             };
             if (isMonthlyPeriod) {
                 const d = new Date(nextMs);
@@ -905,7 +916,7 @@ function buildMonthData(year, month) {
     const p = computeMonthlyPeriodForTargetMonth(s.recurrence, year, month);
     if (!p) return;
     const m = s.records.find(t => t.periodStart === p.periodStart);
-    bars.push({ kind: 'todo', id: m ? m.id : null, text: m ? m.text : s.text, done: m ? m.done : false, startDay: new Date(p.periodStart).getDate(), endDay: new Date(p.periodEnd).getDate() });
+    bars.push({ kind: 'todo', color: todoBarColorOf(m || s.records[0]), id: m ? m.id : null, text: m ? m.text : s.text, done: m ? m.done : false, startDay: new Date(p.periodStart).getDate(), endDay: new Date(p.periodEnd).getDate() });
   });
   todos.forEach(t => {
     const r = t.recurrence;
@@ -913,12 +924,12 @@ function buildMonthData(year, month) {
     if (t.periodStart && t.periodEnd) {
       const a = Math.max(t.periodStart, monthStartMs), b = Math.min(t.periodEnd, monthEndMs);
       if (a > b) return;
-      bars.push({ kind: 'todo', id: t.id, text: t.text, done: t.done, startDay: new Date(a).getDate(), endDay: new Date(b).getDate(), trueStart: a === t.periodStart });
+      bars.push({ kind: 'todo', color: todoBarColorOf(t), id: t.id, text: t.text, done: t.done, startDay: new Date(a).getDate(), endDay: new Date(b).getDate(), trueStart: a === t.periodStart });
       return;
     }
     const ts = todoDisplayTs(t); if (!ts) return;
     const d = new Date(ts);
-    if (d.getFullYear() === year && d.getMonth() === month) add(d.getDate(), { type: 'todo', id: t.id, label: t.text || '', done: t.done, todo: t });
+    if (d.getFullYear() === year && d.getMonth() === month) add(d.getDate(), { type: 'todo', id: t.id, label: t.text || '', done: t.done, todo: t, color: todoBarColorOf(t) });
   });
   const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
   calendarNotes.forEach(n => {
@@ -927,7 +938,7 @@ function buildMonthData(year, month) {
     if (a > b) return;
     bars.push({ kind: 'note', id: n.id, text: n.text, done: !!n.done, startDay: new Date(a).getDate(), endDay: new Date(b).getDate(), trueStart: a === a0 });
   });
-  computeProjectedRecurringTodos(todos, year, month).forEach(pr => add(new Date(pr.ts).getDate(), { type: 'proj', label: pr.text || '' }));
+  computeProjectedRecurringTodos(todos, year, month).forEach(pr => add(new Date(pr.ts).getDate(), { type: 'proj', label: pr.text || '', color: pr.color }));
   return { dayMap, bars };
 }
 
@@ -984,7 +995,7 @@ function renderMonth(main) {
       cell.append(h('div', { class: 'hn' }, inMonth && hol ? hol : ''));
       if (inMonth) {
         // 帯はそのまま固定。帯がない段（帯が終わったあとなど）には、単日の予定を上から詰める
-        const chips = (dayMap[day] || []).map(it => h('div', { class: 'chip ' + (it.type === 'proj' ? 'proj' : it.type) + (it.done ? ' done' : '') }, it.label));
+        const chips = (dayMap[day] || []).map(it => h('div', { class: 'chip ' + (it.type === 'proj' ? 'proj' : it.type) + (it.done ? ' done' : ''), style: (it.type === 'todo' && it.color && it.color !== TODO_DEFAULT_BAR_COLOR) ? `background:${it.color}` : (it.type === 'proj' && it.color && it.color !== TODO_DEFAULT_BAR_COLOR ? `border-color:#888; background:${it.color}66` : null) }, it.label));
         const occ = new Set(placed.filter(p => p.sg.c1 <= c && c <= p.sg.c2).map(p => p.lane));
         const usedLanes = occ.size ? Math.max(...occ) + 1 : 0;
         let ci = 0, shown = 0;
@@ -1002,7 +1013,7 @@ function renderMonth(main) {
     if (placed.length) {
       const barsEl = h('div', { class: 'wbars' });
       placed.forEach(({ sg, lane }) => {
-        barsEl.append(h('div', { class: 'pbar ' + (sg.bar.kind === 'note' ? 'memo' : 'period') + (sg.bar.done ? ' done' : '') + (sg.left ? ' l' : '') + (sg.right ? ' r' : ''), style: `grid-column:${sg.c1 + 1} / ${sg.c2 + 2}; grid-row:${lane + 1};` }, sg.bar.text));
+        barsEl.append(h('div', { class: 'pbar ' + (sg.bar.kind === 'note' ? 'memo' : 'period') + (sg.bar.done ? ' done' : '') + (sg.left ? ' l' : '') + (sg.right ? ' r' : ''), style: `grid-column:${sg.c1 + 1} / ${sg.c2 + 2}; grid-row:${lane + 1};` + (sg.bar.kind !== 'note' && sg.bar.color ? `background:${sg.bar.color};` : '') }, sg.bar.text));
       });
       weekEl.append(barsEl);
     }
@@ -1136,7 +1147,18 @@ function buildScheduleEditor(st, fallbackAnchor) {
     endCount.style.display = endType.value === 'count' ? '' : 'none';
   }
   type.addEventListener('change', refresh); endType.addEventListener('change', refresh);
-  el.append(rows.dt, rows.type, rows.interval, rows.week, rows.month, rows.holiday, rows.one, rows.custom, rows.end, msg);
+  let chosenColor = normalizeTodoBarColor(st.color);
+  const swWrap = h('div', { style: 'display:flex; gap:8px; align-items:center; flex-wrap:wrap' });
+  const paintSw = () => {
+    swWrap.innerHTML = '';
+    [{ value: null, name: '標準(青)', css: TODO_DEFAULT_BAR_COLOR }].concat(TODO_BAR_COLORS.map(c => ({ value: c.value, name: c.name, css: c.value }))).forEach(c => {
+      const sel = chosenColor === c.value;
+      swWrap.append(h('button', { type: 'button', 'aria-label': '帯の色: ' + c.name, 'aria-pressed': sel ? 'true' : 'false', style: `width:40px; height:40px; border-radius:10px; padding:0; cursor:pointer; background:${c.css}; border:${sel ? '3px solid var(--text)' : '1px solid var(--line)'}; box-sizing:border-box;`, onclick: () => { chosenColor = c.value; paintSw(); } }));
+    });
+  };
+  paintSw();
+  rows.color = h('div', null, h('label', { class: 't' }, '帯の色'), swWrap);
+  el.append(rows.dt, rows.color, rows.type, rows.interval, rows.week, rows.month, rows.holiday, rows.one, rows.custom, rows.end, msg);
   refresh();
   // 保存形式はPC版と同じ。結果: { recurrence, periodStart, periodEnd, scheduledAt } / 入力エラーなら null（メッセージを表示）
   function read() {
@@ -1172,7 +1194,7 @@ function buildScheduleEditor(st, fallbackAnchor) {
         recurrence.endCount = endType.value === 'count' && endCount.value ? parseInt(endCount.value, 10) : null;
       }
     }
-    return { recurrence, periodStart, periodEnd, scheduledAt: chosen };
+    return { recurrence, periodStart, periodEnd, scheduledAt: chosen, color: chosenColor };
   }
   return { el, read };
 }
@@ -1182,6 +1204,7 @@ function scheduleSummary(p) {
   if (p.periodStart && p.periodEnd && !p.recurrence) parts.push(`${formatMonthDayLabel(p.periodStart)}〜${formatMonthDayLabel(p.periodEnd)}`);
   else if (p.scheduledAt) parts.push(formatMonthDayTimeLabel(p.scheduledAt));
   if (p.recurrence) parts.push('繰り返し: ' + summarizeRecurrence(p.recurrence));
+  if (normalizeTodoBarColor(p.color)) parts.push('帯の色: ' + TODO_BAR_COLORS.find(c => c.value === p.color).name);
   return parts.join(' ／ ');
 }
 
@@ -1195,7 +1218,7 @@ function renderQuickAdd() {
   const go = () => {
     const text = input.value.trim(); if (!text) return;
     const p = pendingAdd || {};
-    addTodoItem(text, p.scheduledAt || null, false, p.recurrence ? p : (p.periodStart ? p : null));
+    addTodoItem(text, p.scheduledAt || null, false, p.recurrence ? p : (p.periodStart ? p : null), p.color);
     quickText = ''; pendingAdd = null; renderQuickAdd();
   };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
@@ -1206,7 +1229,7 @@ function renderQuickAdd() {
       sh.append(sheetHead('日付・期間・繰り返し'), ed.el,
         h('div', { style: 'display:flex; gap:8px; justify-content:flex-end; margin-top:12px;' },
           pendingAdd ? h('button', { class: 'btn', onclick: () => { pendingAdd = null; closeSheet(); renderQuickAdd(); } }, '設定を消す') : null,
-          h('button', { class: 'btn primary', onclick: () => { const r = ed.read(); if (!r) return; pendingAdd = (r.recurrence || r.periodStart || r.scheduledAt) ? r : null; closeSheet(); renderQuickAdd(); } }, '設定する')));
+          h('button', { class: 'btn primary', onclick: () => { const r = ed.read(); if (!r) return; pendingAdd = (r.recurrence || r.periodStart || r.scheduledAt || r.color) ? r : null; closeSheet(); renderQuickAdd(); } }, '設定する')));
     });
   } }, icon('calendar', 20));
   box.append(h('div', { class: 'row' }, input, opt, h('button', { class: 'btn primary', onclick: go }, '追加')));
@@ -1214,7 +1237,7 @@ function renderQuickAdd() {
 }
 
 // ======== TODO・メモの操作 ========
-function addTodoItem(text, scheduledAt, fromMonthDay, sched) {
+function addTodoItem(text, scheduledAt, fromMonthDay, sched, color) {
   const maxOrder = Object.values(S.todos).reduce((mx, t) => Math.max(mx, t.sortOrder || 0), 0);
   let rec = null, ps = null, pe = null, at = scheduledAt || null, nominal = null;
   if (sched) {
@@ -1226,6 +1249,7 @@ function addTodoItem(text, scheduledAt, fromMonthDay, sched) {
   }
   const t = { id: generateId(), text: text.slice(0, 200), done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt: at, recurrence: rec, periodStart: ps, periodEnd: pe };
   if (nominal) t.recurrenceNominalAt = nominal;
+  Object.assign(t, todoColorField(color));
   if (fromMonthDay && at) t.showFromMonthStart = true; // PCの月カレンダーから追加したときと同じ扱い
   saveTodo(t);
 }
@@ -1259,7 +1283,7 @@ function editTodo(t, backBuilder) {
   const fromList = !backBuilder;
   openSheet(sh => {
     const txt = h('input', { type: 'text', value: t.text, maxlength: '200' });
-    const ed = buildScheduleEditor({ recurrence: t.recurrence, periodStart: t.periodStart, periodEnd: t.periodEnd, scheduledAt: t.scheduledAt }, t.scheduledAt || Date.now());
+    const ed = buildScheduleEditor({ recurrence: t.recurrence, periodStart: t.periodStart, periodEnd: t.periodEnd, scheduledAt: t.scheduledAt, color: t.color }, t.scheduledAt || Date.now());
     const msg = h('div', { class: 'msg' });
     sh.append(h('h2', null, h('span', null, 'TODOを編集')),
       h('label', { class: 'f' }, '内容', txt), h('div', { style: 'height:6px' }), ed.el, msg,
@@ -1270,6 +1294,7 @@ function editTodo(t, backBuilder) {
           const r = ed.read(); if (!r) return;
           t.text = text.slice(0, 200);
           const prevAt = t.scheduledAt;
+          if (normalizeTodoBarColor(r.color)) t.color = r.color; else delete t.color;
           t.recurrence = r.recurrence; t.periodStart = r.periodStart; t.periodEnd = r.periodEnd;
           t.scheduledAt = (r.periodStart && r.periodEnd) ? null : r.scheduledAt; // PC版と同じ: 期間があるときは単日の予定日は持たない
           if (!t.scheduledAt || t.scheduledAt !== prevAt) delete t.recurrenceNominalAt;
