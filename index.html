@@ -871,6 +871,22 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     .shape-text:hover, .shape-text:focus { border-color: rgba(0, 86, 179, 0.5); }
     .shape-text.is-editing { cursor: text; border-color: #0056b3; }
 
+    /* ★追加(v1.25.0): 図形のロック（右上のカギ）・スマートガイドの基準の印・ガイド線・オン/オフボタン */
+    .shape.ann-locked, .shape.ann-locked:active { cursor: default; }
+    .shape-text.ann-locked:hover, .shape-text.ann-locked:focus { resize: none; }
+    .ann-lock-badge { position: absolute; width: 20px; height: 20px; transform: translate(-50%, -50%); box-sizing: border-box; background: #fff; border: 1.5px solid #555; border-radius: 50%; display: flex; align-items: center; justify-content: center; z-index: 26; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+    .ann-lock-badge svg { width: 12px; height: 12px; fill: none; stroke: #333; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+    .ann-lock-badge:hover { background: #fff3cd; border-color: #d39e00; }
+    .sg-base-badge { position: absolute; width: 18px; height: 18px; transform: translate(-50%, -50%); box-sizing: border-box; background: #e6007e; border: 1.5px solid #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; z-index: 25; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+    .sg-base-badge.with-lock { transform: translate(-160%, -50%); }
+    .sg-base-badge:hover { background: #b80065; }
+    .sg-base-badge svg { width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; }
+    .smart-guide-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 60; overflow: visible; }
+    .smart-guide-line { position: absolute; pointer-events: none; }
+    .tool-btn.sg-toggle.sg-on { background: #28a745 !important; border-color: #28a745 !important; color: #fff !important; }
+    .tool-btn.sg-toggle.sg-off { background: #dc3545 !important; border-color: #dc3545 !important; color: #fff !important; }
+    @media print { .ann-lock-badge, .sg-base-badge, .smart-guide-layer { display: none !important; } }
+
     /* ★追加: テキスト専用の浮動ツールバー */
     .text-mini-toolbar {
         position: absolute; display: flex; align-items: center; gap: 6px;
@@ -1855,6 +1871,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         <div class="context-menu-item" id="ann-ctx-back" style="display:none;"><svg class="app-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2M21 7V5a2 2 0 0 0-2-2h-2"/></svg>最背面へ移動</div>
         <div class="context-menu-item" id="ann-ctx-group" style="display:none;"><svg class="app-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><path d="M11 7h4a2 2 0 0 1 2 2v4"/></svg>グループ化</div>
         <div class="context-menu-item" id="ann-ctx-ungroup" style="display:none;"><svg class="app-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><line x1="3" y1="14" x2="3" y2="21" stroke-dasharray="2 2"/><line x1="21" y1="3" x2="21" y2="10" stroke-dasharray="2 2"/></svg>グループ解除</div>
+        <div class="context-menu-item" id="ann-ctx-lock" style="display:none;"><svg class="app-icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>ロック</div>
+        <div class="context-menu-item" id="ann-ctx-unlock" style="display:none;"><svg class="app-icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>ロック解除</div>
+        <div class="context-menu-item" id="ann-ctx-guidebase" style="display:none;"><svg class="app-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span class="ann-ctx-label">ガイドの基準にする</span></div>
     </div>
 
     <!-- ★追加: メモ欄を右クリックした時に背景色を変更するカラーパレット（タブ色分けと同じプリセット・同じ見た目） -->
@@ -2208,7 +2227,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.23.0';
+    const APP_VERSION = '1.25.1';
     const APP_RELEASE_DATE = '2026-12-04';
     let db;
 
@@ -3081,7 +3100,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // 消す前の状態に戻せなかった
     let autoBackupDirHandle = null;
     let autoBackupLastSnapshotAt = null;
-    const AUTO_BACKUP_LATEST_NAME = 'procedure_backup_latest.json';
+    const AUTO_BACKUP_LATEST_NAME = '仕事ナビ_最新版.json'; // ★変更: 日本語名に（旧名: procedure_backup_latest.json）
+    const AUTO_BACKUP_LATEST_OLD_NAME = 'procedure_backup_latest.json';
     const AUTO_BACKUP_SNAPSHOT_INTERVAL_MS = 2 * 60 * 60 * 1000; // 前回の世代から2時間以上空いたら新しい世代を作る
     const AUTO_BACKUP_KEEP_RECENT = 6;  // 直近の世代は最大6個まで残す
     const AUTO_BACKUP_KEEP_DAYS = 7;    // それより古い世代は「1日につき最新の1個」だけを7日分まで残す
@@ -3226,16 +3246,17 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     async function prunePreRestoreFiles(dir) {
         const names = [];
         for await (const [name, handle] of dir.entries()) {
-            if (handle.kind === 'file' && /^procedure_backup_before_restore_\d{8}_\d{6}\.json$/.test(name)) names.push(name);
+            if (handle.kind === 'file' && /^(仕事ナビ_復元前の退避_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}|procedure_backup_before_restore_\d{8}_\d{6})\.json$/.test(name)) names.push(name);
         }
-        names.sort().reverse(); // 名前が日時順になっているので、新しいものが先頭になる
+        const keyOf = n => { const m = /(\d{4})-?(\d{2})-?(\d{2})_(\d{2})-?(\d{2})-?(\d{2})\.json$/.exec(n); return m ? m.slice(1).join('') : ''; }; // 旧名・新名どちらも日時で並べる
+        names.sort((a, b) => keyOf(b).localeCompare(keyOf(a))); // 新しいものが先頭になる
         for (const name of names.slice(PRE_RESTORE_KEEP_COUNT)) {
             try { await dir.removeEntry(name); } catch (e) { /* 無視 */ }
         }
     }
     async function savePreRestoreSnapshot() {
         const d = new Date(); const p = n => String(n).padStart(2, '0');
-        const fileName = `procedure_backup_before_restore_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.json`;
+        const fileName = `仕事ナビ_復元前の退避_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.json`;
         const blob = await buildBackupBlob();
         if (autoBackupDirHandle) {
             try {
@@ -3276,10 +3297,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: 世代ファイル名(procedure_backup_YYYYMMDD_HHMMSS.json)の生成と解析
     function formatSnapshotName(ts) {
         const d = new Date(ts); const p = n => String(n).padStart(2, '0');
-        return `procedure_backup_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.json`;
+        return `仕事ナビ_世代_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.json`;
     }
     function parseSnapshotName(name) {
-        const m = /^procedure_backup_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})\.json$/.exec(name);
+        const m = /^(?:仕事ナビ_世代_(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})|procedure_backup_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2}))\.json$/.exec(name);
+        if (m && m[7] !== undefined) return new Date(+m[7], +m[8] - 1, +m[9], +m[10], +m[11], +m[12]).getTime(); // 旧名(英語)の世代も、引き続き整理の対象にする
         return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
     }
 
@@ -5926,7 +5948,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 else if (e.key === 'ArrowLeft') dx = -moveAmount;
                 else if (e.key === 'ArrowRight') dx = moveAmount;
 
-                const targets = (step.annotations || []).filter(a => targetIds.has(a.localId));
+                const targets = (step.annotations || []).filter(a => targetIds.has(a.localId) && !a.locked); // ★変更: ロック中の図形は動かさない
                 if (targets.length === 0) return;
                 const marginBounds = getMarginClampBounds(container, container.closest('.media-area')); // ★追加
                 const subActions = [];
@@ -7329,6 +7351,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         undoRedoRow.appendChild(undoBtn);
         undoRedoRow.appendChild(redoBtn);
         toolbar.appendChild(undoRedoRow);
+        toolbar.appendChild(buildSmartGuideToggleButton()); // ★追加: スマートガイドのオン(緑)/オフ(赤)（undo/redoの下）
 
         const delFileBtn = document.createElement('button');
         delFileBtn.className = 'tool-btn danger icon-only'; 
@@ -8419,10 +8442,243 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         return (zoomed && APP_CONFIG.LOCK_EDIT_WHILE_ZOOMED) || focusMode;
     }
 
+    // ============ ★追加(v1.25.0): スマートガイド・図形のロック ============
+    // スマートガイド: 図形を動かす・大きさを変えるときに、ほかの図形の「左・中央・右」「上・中央・下」の線へ吸着し、ガイド線を出す。
+    // ・右クリックで「ガイドの基準」にした図形があれば、その図形にだけ吸着する（基準は手順ごとに1つ）。なければ、すべての図形に吸着する
+    // ・Altキーを押している間は吸着しない。ツールバー最下部のボタンでオン(緑)/オフ(赤)を切り替える（この端末に記憶）
+    const SMART_GUIDE_SNAP_PX = 6;      // この距離(画面上のpx)まで近づいたら吸着する
+    const SMART_GUIDE_STORAGE_KEY = 'jobnaviSmartGuide';
+    let smartGuideEnabled = true;
+    try { smartGuideEnabled = localStorage.getItem(SMART_GUIDE_STORAGE_KEY) !== 'off'; } catch (e) { /* 読めなければオン */ }
+    let smartGuideDragging = false;
+    function smartGuideActive(ev) { return smartGuideEnabled && !(ev && ev.altKey); }
+    // ドラッグ中にAltを押して離したとき、ブラウザのメニューへフォーカスが移らないようにする
+    ['keydown', 'keyup'].forEach(type => document.addEventListener(type, (e) => { if (smartGuideDragging && e.key === 'Alt') e.preventDefault(); }, true));
+
+    // 図形の見た目の外接矩形（containerの左上を原点にしたpx）
+    function sgRectOfAnn(container, ann) {
+        const cr = container.getBoundingClientRect();
+        if (!cr.width || !cr.height) return null;
+        if (ann.isLine) {
+            const xs = [ann.x1, ann.x2].map(v => (v / 100) * cr.width), ys = [ann.y1, ann.y2].map(v => (v / 100) * cr.height);
+            return { l: Math.min(...xs), r: Math.max(...xs), t: Math.min(...ys), b: Math.max(...ys) };
+        }
+        const el = container.querySelector(`.shape[data-local-id="${CSS.escape(ann.localId || '')}"]`);
+        if (el) {
+            const r = el.getBoundingClientRect();
+            if (r.width || r.height) return { l: r.left - cr.left, t: r.top - cr.top, r: r.right - cr.left, b: r.bottom - cr.top };
+        }
+        if (typeof ann.left !== 'number' || typeof ann.top !== 'number') return null;
+        const l = (ann.left / 100) * cr.width, t = (ann.top / 100) * cr.height;
+        return { l, t, r: l + ((ann.width || 0) / 100) * cr.width, b: t + ((ann.height || 0) / 100) * cr.height };
+    }
+    const sgXLines = r => [r.l, (r.l + r.r) / 2, r.r];
+    const sgYLines = r => [r.t, (r.t + r.b) / 2, r.b];
+    // 動く側の座標(values)のどれかが、相手の線(lines)に閾値以内で近ければ、いちばん近い線までのずれ(px)を返す（なければnull）
+    function sgSnapAxis(values, lines) {
+        let best = null;
+        values.forEach(v => lines.forEach(L => { const d = L - v; if (Math.abs(d) <= SMART_GUIDE_SNAP_PX && (best === null || Math.abs(d) < Math.abs(best))) best = d; }));
+        return best;
+    }
+    // 吸着の相手。基準の図形があれば（動かしている図形自身でなければ）その図形だけ、なければ動かしている図形以外のすべて
+    function sgCollectTargets(container, step, movingIds) {
+        const anns = (step.annotations || []).filter(a => !a.isFreeMemo);
+        const base = anns.find(a => a.guideBase && !movingIds.has(a.localId));
+        const list = base ? [base] : anns.filter(a => !movingIds.has(a.localId));
+        return list.map(a => sgRectOfAnn(container, a)).filter(Boolean);
+    }
+    function sgClearGuides(container) { if (container) container.querySelectorAll('.smart-guide-layer').forEach(el => el.remove()); }
+    // 位置がぴったり揃っている線だけを、ガイド線として描く
+    function sgShowGuidesForRect(container, rect, targets) {
+        let layer = container.querySelector('.smart-guide-layer');
+        if (!layer) { layer = document.createElement('div'); layer.className = 'smart-guide-layer'; container.appendChild(layer); }
+        layer.innerHTML = '';
+        const eps = 0.6, seen = new Set();
+        const mx = sgXLines(rect), my = sgYLines(rect);
+        targets.forEach(t => {
+            sgXLines(t).forEach(X => {
+                if (!mx.some(x => Math.abs(x - X) < eps)) return;
+                const key = 'v' + Math.round(X * 2); if (seen.has(key)) return; seen.add(key);
+                const from = Math.min(rect.t, t.t), to = Math.max(rect.b, t.b);
+                const d = document.createElement('div'); d.className = 'smart-guide-line';
+                d.style.cssText = `left:${X}px; top:${from}px; width:0; height:${Math.max(0, to - from)}px; border-left:1px solid #e6007e;`;
+                layer.appendChild(d);
+            });
+            sgYLines(t).forEach(Y => {
+                if (!my.some(y => Math.abs(y - Y) < eps)) return;
+                const key = 'h' + Math.round(Y * 2); if (seen.has(key)) return; seen.add(key);
+                const from = Math.min(rect.l, t.l), to = Math.max(rect.r, t.r);
+                const d = document.createElement('div'); d.className = 'smart-guide-line';
+                d.style.cssText = `top:${Y}px; left:${from}px; height:0; width:${Math.max(0, to - from)}px; border-top:1px solid #e6007e;`;
+                layer.appendChild(d);
+            });
+        });
+    }
+    // ドラッグの開始時に作る。移動量(%)の吸着(snap)・ガイド線(show)・端や点の吸着(snapEdges/showRect)・片付け(end)を受け持つ
+    function createSmartGuideMover(container, step, movingAnns) {
+        const cr = container.getBoundingClientRect();
+        if (!cr.width || !cr.height || !movingAnns || movingAnns.length === 0) return null;
+        const rects = movingAnns.map(a => sgRectOfAnn(container, a)).filter(Boolean);
+        if (rects.length === 0) return null;
+        const box = { l: Math.min(...rects.map(r => r.l)), t: Math.min(...rects.map(r => r.t)), r: Math.max(...rects.map(r => r.r)), b: Math.max(...rects.map(r => r.b)) };
+        const targets = sgCollectTargets(container, step, new Set(movingAnns.map(a => a.localId)));
+        const tx = targets.flatMap(sgXLines), ty = targets.flatMap(sgYLines);
+        smartGuideDragging = true;
+        const usable = (ev) => smartGuideActive(ev) && targets.length > 0;
+        return {
+            box, cr,
+            snap(dxPct, dyPct, ev) {
+                if (!usable(ev)) return { dx: dxPct, dy: dyPct };
+                const ox = (dxPct / 100) * cr.width, oy = (dyPct / 100) * cr.height;
+                const sx = sgSnapAxis(sgXLines({ l: box.l + ox, r: box.r + ox }), tx);
+                const sy = sgSnapAxis(sgYLines({ t: box.t + oy, b: box.b + oy }), ty);
+                return { dx: dxPct + ((sx || 0) / cr.width) * 100, dy: dyPct + ((sy || 0) / cr.height) * 100 };
+            },
+            show(dxPct, dyPct, ev) {
+                if (!usable(ev)) { sgClearGuides(container); return; }
+                const ox = (dxPct / 100) * cr.width, oy = (dyPct / 100) * cr.height;
+                sgShowGuidesForRect(container, { l: box.l + ox, r: box.r + ox, t: box.t + oy, b: box.b + oy }, targets);
+            },
+            // 動く辺・点の座標(px。nullなら吸着しない)を渡すと、吸着に必要なずれ(px)を返す
+            snapEdges(xPx, yPx, ev) {
+                if (!usable(ev)) return { dx: 0, dy: 0 };
+                return { dx: xPx === null ? 0 : (sgSnapAxis([xPx], tx) || 0), dy: yPx === null ? 0 : (sgSnapAxis([yPx], ty) || 0) };
+            },
+            showRect(rectPx, ev) { if (!usable(ev)) { sgClearGuides(container); return; } sgShowGuidesForRect(container, rectPx, targets); },
+            end() { sgClearGuides(container); smartGuideDragging = false; }
+        };
+    }
+    // ツールバー最下部の、スマートガイドのオン(緑)/オフ(赤)ボタン
+    function applySmartGuideButtonState(btn) {
+        if (!btn) return;
+        btn.classList.toggle('sg-on', smartGuideEnabled);
+        btn.classList.toggle('sg-off', !smartGuideEnabled);
+        btn.title = smartGuideEnabled ? 'スマートガイド：オン（クリックでオフ。Altキーを押している間は吸着しません）' : 'スマートガイド：オフ（クリックでオン）';
+        btn.setAttribute('aria-pressed', smartGuideEnabled ? 'true' : 'false');
+    }
+    function buildSmartGuideToggleButton() {
+        const btn = document.createElement('button');
+        btn.id = 'btn-smart-guide';
+        btn.className = 'tool-btn icon-only sg-toggle';
+        btn.innerHTML = `<svg class="app-icon" viewBox="0 0 24 24" style="margin:0;"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke-dasharray="2 2"/></svg>`;
+        applySmartGuideButtonState(btn);
+        btn.addEventListener('click', () => {
+            smartGuideEnabled = !smartGuideEnabled;
+            try { localStorage.setItem(SMART_GUIDE_STORAGE_KEY, smartGuideEnabled ? 'on' : 'off'); } catch (e) { /* 記憶できなくても切り替えは効く */ }
+            applySmartGuideButtonState(btn);
+            showToast(smartGuideEnabled ? 'スマートガイドをオンにしました' : 'スマートガイドをオフにしました');
+        });
+        return btn;
+    }
+
+    // ロック: ロックした図形は、移動・大きさ変更・回転・削除ができない（メモ・色・文字の編集、コピー・貼り付けはできる）。
+    // 右上にカギのマークを出し、クリックで解除できる。カギと基準の印は編集画面だけに出す（印刷・背景への統合には出ない）
+    const LOCK_ICON_SVG = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+    const GUIDE_BASE_ICON_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>';
+    // 印を置く位置（図形の右上の角。回転している図形は、回転後の右上の角）を、containerの左上からのpxで返す
+    function annotationBadgeAnchor(container, ann) {
+        if (ann.isLine) { const r = sgRectOfAnn(container, ann); return r ? { x: r.r, y: r.t } : null; }
+        const el = container.querySelector(`.shape[data-local-id="${CSS.escape(ann.localId || '')}"]`);
+        if (!el || el.offsetParent !== container) { const r = sgRectOfAnn(container, ann); return r ? { x: r.r, y: r.t } : null; }
+        const x0 = el.offsetLeft, y0 = el.offsetTop, w = el.offsetWidth, h = el.offsetHeight;
+        const rad = ((ann.type === 'table' ? 0 : (ann.rotation || 0)) * Math.PI) / 180;
+        const cx = x0 + w / 2, cy = y0 + h / 2, dx = w / 2, dy = -h / 2;
+        return { x: cx + dx * Math.cos(rad) - dy * Math.sin(rad), y: cy + dx * Math.sin(rad) + dy * Math.cos(rad) };
+    }
+    function renderAnnotationBadges(container, step, reRenderCallback, viewLocked) {
+        container.querySelectorAll('.ann-lock-badge, .sg-base-badge').forEach(el => el.remove());
+        if (container._badgeResizeObserver) { container._badgeResizeObserver.disconnect(); container._badgeResizeObserver = null; }
+        if (viewLocked) return; // 拡大表示中・集中モード中は出さない
+        const anns = (step.annotations || []).filter(a => !a.isFreeMemo && (a.locked || a.guideBase));
+        if (anns.length === 0) return;
+        const badges = [];
+        anns.forEach(ann => {
+            if (ann.locked) {
+                const b = document.createElement('div');
+                b.className = 'ann-lock-badge';
+                b.dataset.localId = ann.localId;
+                b.title = 'ロック中（クリックでロック解除）';
+                b.innerHTML = LOCK_ICON_SVG;
+                b.style.visibility = 'hidden';
+                b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+                b.addEventListener('click', (e) => {
+                    e.preventDefault(); e.stopPropagation();
+                    if (isAnnotationEditLocked(step.id)) return;
+                    setAnnotationsLocked(step, [ann], false, container, reRenderCallback);
+                });
+                container.appendChild(b);
+                badges.push({ el: b, ann });
+            }
+            if (ann.guideBase) {
+                const g = document.createElement('div');
+                g.className = 'sg-base-badge' + (ann.locked ? ' with-lock' : '');
+                g.title = 'スマートガイドの基準（クリックで基準を解除）';
+                g.innerHTML = GUIDE_BASE_ICON_SVG;
+                g.style.visibility = 'hidden';
+                g.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+                g.addEventListener('click', (e) => { // ★追加: 印のクリックで、基準を解除する
+                    e.preventDefault(); e.stopPropagation();
+                    if (isAnnotationEditLocked(step.id)) return;
+                    setGuideBaseAnnotation(step, ann, false, container, reRenderCallback);
+                });
+                container.appendChild(g);
+                badges.push({ el: g, ann });
+            }
+        });
+        // 位置は%で置く（画像の大きさが変わっても追従する）。文字の編集などで図形の大きさが変わったら、置き直す
+        const place = () => {
+            const cw = container.clientWidth, ch = container.clientHeight;
+            if (!cw || !ch) return;
+            badges.forEach(({ el, ann }) => {
+                if (!el.isConnected) return;
+                const pt = annotationBadgeAnchor(container, ann);
+                if (!pt) { el.style.visibility = 'hidden'; return; }
+                el.style.left = `${(pt.x / cw) * 100}%`; el.style.top = `${(pt.y / ch) * 100}%`;
+                el.style.visibility = '';
+            });
+        };
+        requestAnimationFrame(place);
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(() => requestAnimationFrame(place));
+            anns.forEach(ann => { const el = container.querySelector(`.shape[data-local-id="${CSS.escape(ann.localId || '')}"]`); if (el) ro.observe(el); });
+            container._badgeResizeObserver = ro;
+        }
+    }
+    async function setAnnotationsLocked(step, targets, locked, container, reRenderCallback) {
+        try {
+            const changed = targets.filter(a => !!a.locked !== locked);
+            if (changed.length === 0) return;
+            const subActions = changed.map(a => ({ type: 'transform', stepId: step.id, localId: a.localId, before: { locked: !!a.locked }, after: { locked } }));
+            changed.forEach(a => { a.locked = locked; });
+            if (subActions.length === 1) pushUndoAction(subActions[0]);
+            else pushUndoAction({ type: 'batch', stepId: step.id, actions: subActions });
+            await dbOp('steps', 'readwrite', s => s.put(step));
+            renderAnnotations(container, step, reRenderCallback);
+            showToast(locked ? (changed.length > 1 ? `${changed.length}個ロックしました` : 'ロックしました') : (changed.length > 1 ? `${changed.length}個ロックを解除しました` : 'ロックを解除しました'));
+        } catch (err) {
+            alert('操作に失敗しました: ' + err.message);
+        }
+    }
+    async function setGuideBaseAnnotation(step, ann, on, container, reRenderCallback) {
+        try {
+            (step.annotations || []).forEach(a => { if (a.guideBase) delete a.guideBase; });
+            if (on) ann.guideBase = true;
+            await dbOp('steps', 'readwrite', s => s.put(step));
+            renderAnnotations(container, step, reRenderCallback);
+            showToast(on ? 'スマートガイドの基準にしました' : 'スマートガイドの基準を解除しました');
+        } catch (err) {
+            alert('操作に失敗しました: ' + err.message);
+        }
+    }
+    // 複製・貼り付けでできた図形は、ロック・基準を引き継がない（すぐに置き場所へ動かせるように）
+    function stripLockAndGuideBase(a) { delete a.locked; delete a.guideBase; return a; }
+
     function renderAnnotations(container, step, reRenderCallback) {
         // ★追加: 基準の幅が無い（以前に作った）文字・表に、今の表示幅を基準として保存する（最初に開いたときだけ）
         if (ensureAnnotationRefWidths(step, container)) dbOp('steps', 'readwrite', st => st.put(step)).catch(() => { /* 保存できなくても、次の保存で保存される */ });
         container.querySelectorAll('.shape').forEach(el => el.remove());
+        container.querySelectorAll('.ann-lock-badge, .sg-base-badge').forEach(el => el.remove()); // ★追加: カギ・基準の印も作り直す
+        sgClearGuides(container);
         hideGroupBoundingBox(container); // ★追加: 全体再描画時は古いグループ枠も消しておく(再選択されれば作り直される)
         document.querySelectorAll('.text-mini-toolbar').forEach(el => el.remove()); // ★修正: body直下に配置されるためdocument全体から検索して除去
         // ★追加: 再描画で古い「外側クリックで閉じる」リスナーが残り続けないようにクリーンアップ(メモリリーク防止)
@@ -8446,6 +8702,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             const shape = document.createElement('div');
             shape.className = `shape shape-${ann.type}`;
             shape.dataset.localId = ann.localId; // ★追加: 複数選択後のフォーカス復帰などでDOM検索に使う
+            if (ann.locked) shape.classList.add('ann-locked'); // ★追加: ロック中（カーソル・テキストのサイズ変更つまみを止める）
             const rotationDeg = ann.rotation || 0;
 
             if (isLocked) {
@@ -8507,7 +8764,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 h2.style.transform = 'translate(-50%, -50%)';
                 h2.style.pointerEvents = 'auto';
 
-                if (!isLocked) {
+                if (!isLocked && !ann.locked) { // ★変更: ロック中は端点のつまみを出さない
                     shape.appendChild(h1);
                     shape.appendChild(h2);
                 }
@@ -8546,6 +8803,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         return;
                     }
 
+                    if (ann.locked && !(e.ctrlKey || e.metaKey)) return; // ★追加: ロック中は動かさない（選択だけ。Ctrl+ドラッグの複製はできる）
                     // ★追加: Ctrl(⌘)+ドラッグの場合、動かす前にこの場で複製し、以降は複製の方をドラッグ対象にする
                     let dragAnn = ann, dragShape = shape, dragH1 = h1, dragH2 = h2;
                     let isCtrlDuplicate = false, dupIndex = null; // ★追加: 複製かどうかとその挿入位置を覚えておく(Undo登録用)
@@ -8568,6 +8826,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const rect = container.getBoundingClientRect();
                     const startMouseX = e.clientX, startMouseY = e.clientY;
                     const startX1 = dragAnn.x1, startY1 = dragAnn.y1, startX2 = dragAnn.x2, startY2 = dragAnn.y2;
+                    const sgMover = createSmartGuideMover(container, step, [dragAnn]); // ★追加: スマートガイド
                     // ★追加: ドラッグで挿入領域(画像外の余白含む)の外へ出してしまい、選択不能になるのを防ぐ
                     const marginBounds = getMarginClampBounds(container, container.closest('.media-area'));
                     const dragController = new AbortController();
@@ -8577,6 +8836,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         if (nowLocked) { dragController.abort(); return; }
                         let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
                         let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                        if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
                         // ★修正: 端点ごとに別々にクランプすると線が伸び縮みしてしまうため、
                         // 両端点が同時に範囲内へ収まるよう移動量(dx/dy)自体を制限する
                         dx = Math.max(marginBounds.minX - Math.min(startX1, startX2), Math.min(marginBounds.maxX - Math.max(startX1, startX2), dx));
@@ -8584,9 +8844,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         dragAnn.x1 = startX1 + dx; dragAnn.y1 = startY1 + dy;
                         dragAnn.x2 = startX2 + dx; dragAnn.y2 = startY2 + dy;
                         updateLineView(dragShape, dragAnn, dragH1, dragH2);
+                        if (sgMover) sgMover.show(dx, dy, moveEvent);
                     };
                     const onMouseUp = async () => {
                         dragController.abort();
+                        if (sgMover) sgMover.end();
                         if (isCtrlDuplicate && dragAnn.x1 === startX1 && dragAnn.y1 === startY1 && dragAnn.x2 === startX2 && dragAnn.y2 === startY2) {
                             // ★修正: 動かさずに離した(=Ctrl+クリックしただけ)場合は、見えない複製が残らないよう取り消す
                             await discardCtrlDuplicates(step, container, reRenderCallback, [dragAnn.localId]);
@@ -8623,6 +8885,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         const startY = isStart ? ann.y1 : ann.y2;
                         const fixedX = isStart ? ann.x2 : ann.x1;
                         const fixedY = isStart ? ann.y2 : ann.y1;
+                        const sgMover = createSmartGuideMover(container, step, [ann]); // ★追加: スマートガイド（端点を、ほかの図形の線へ吸着）
                         const resizeController = new AbortController();
 
                         const onResizeMove = (moveEvent) => {
@@ -8632,6 +8895,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
                             let newX = startX + dx;
                             let newY = startY + dy;
+                            if (sgMover) { // ★追加: スマートガイドの吸着（Shiftの水平・垂直は、このあとで優先する）
+                                const sn = sgMover.snapEdges((newX / 100) * sgMover.cr.width, (newY / 100) * sgMover.cr.height, moveEvent);
+                                newX += (sn.dx / sgMover.cr.width) * 100; newY += (sn.dy / sgMover.cr.height) * 100;
+                            }
 
                             if (moveEvent.shiftKey) {
                                 if (Math.abs(newX - fixedX) > Math.abs(newY - fixedY)) {
@@ -8644,9 +8911,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             if (isStart) { ann.x1 = newX; ann.y1 = newY; }
                             else { ann.x2 = newX; ann.y2 = newY; }
                             updateLineView(shape, ann, h1, h2);
+                            if (sgMover) { const px = ((isStart ? ann.x1 : ann.x2) / 100) * sgMover.cr.width, py = ((isStart ? ann.y1 : ann.y2) / 100) * sgMover.cr.height; sgMover.showRect({ l: px, r: px, t: py, b: py }, moveEvent); }
                         };
                         const onResizeUp = async () => {
                             resizeController.abort();
+                            if (sgMover) sgMover.end();
                             const newX = isStart ? ann.x1 : ann.x2;
                             const newY = isStart ? ann.y1 : ann.y2;
                             if (newX !== startX || newY !== startY) {
@@ -9045,7 +9314,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         // ★追加: テキストの右下(ブラウザ標準のサイズ変更つまみ)を押した場合は、移動ドラッグにせず標準のサイズ変更に任せ、
                         // 離した時点の大きさを保存する（preventDefaultしないことで標準のサイズ変更が動く。範囲選択などへは伝えない）。
                         // 従来の自動サイズのテキストも、つまみで大きさを変えると枠つき(ann.boxed)のテキストになる
-                        if (e.button === 0 && !currentLocked) {
+                        if (e.button === 0 && !currentLocked && !ann.locked) { // ★変更: ロック中は大きさを変えない
                             const gripRect = shape.getBoundingClientRect();
                             if (e.clientX >= gripRect.right - 16 && e.clientY >= gripRect.bottom - 16) {
                                 e.stopPropagation();
@@ -9113,6 +9382,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             return;
                         }
 
+                        if (ann.locked && !(e.ctrlKey || e.metaKey)) return; // ★追加: ロック中は動かさない（選択だけ。Ctrl+ドラッグの複製はできる）
                         // ★追加: Ctrl(⌘)+ドラッグの場合、動かす前にこの場で複製し、以降は複製の方をドラッグ対象にする
                         let dragAnn = ann, dragShape = shape;
                         let isCtrlDuplicate = false, dupIndex = null; // ★追加: 複製かどうかとその挿入位置を覚えておく(Undo登録用)
@@ -9133,6 +9403,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         const rect = container.getBoundingClientRect();
                         const startMouseX = e.clientX, startMouseY = e.clientY;
                         const startShapeLeft = dragAnn.left, startShapeTop = dragAnn.top;
+                        const sgMover = createSmartGuideMover(container, step, [dragAnn]); // ★追加: スマートガイド
                         // ★追加: ドラッグで挿入領域(画像外の余白含む)の外へ出してしまい、選択不能になるのを防ぐ
                         const marginBounds = getMarginClampBounds(container, container.closest('.media-area'));
                         const dragController = new AbortController();
@@ -9140,17 +9411,20 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         const onMouseMove = (moveEvent) => {
                             const nowLocked = isAnnotationEditLocked(step.id);
                             if (nowLocked) { dragController.abort(); return; }
-                            const dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
-                            const dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                            let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
+                            let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                            if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
                             const newLeft = Math.max(marginBounds.minX, Math.min(marginBounds.maxX, startShapeLeft + dx));
                             const newTop = Math.max(marginBounds.minY, Math.min(marginBounds.maxY, startShapeTop + dy));
                             dragShape.style.left = `${newLeft}%`; dragShape.style.top = `${newTop}%`;
+                            if (sgMover) sgMover.show(newLeft - startShapeLeft, newTop - startShapeTop, moveEvent);
                             const toolbarEl = container.querySelector('.text-mini-toolbar');
                             if (toolbarEl) { toolbarEl.style.left = dragShape.style.left; toolbarEl.style.top = dragShape.style.top; }
                         };
                         const onMouseUp = async () => {
                             try {
                                 dragController.abort();
+                                if (sgMover) sgMover.end();
                                 dragAnn.left = parseFloat(dragShape.style.left); dragAnn.top = parseFloat(dragShape.style.top);
                                 if (isCtrlDuplicate && dragAnn.left === startShapeLeft && dragAnn.top === startShapeTop) {
                                     // ★修正: 動かさずに離した(=Ctrl+クリックしただけ)場合は、見えない複製が残らないよう取り消す
@@ -9297,7 +9571,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const rotateHandle = document.createElement('div');
                 rotateHandle.className = 'shape-rotate-handle';
 
-                if (!isLocked) {
+                if (!isLocked && !ann.locked) { // ★変更: ロック中は大きさ・回転のつまみを出さない
                     shape.appendChild(resizeHandle);
                     if (ann.type !== 'table') shape.appendChild(rotateHandle); // 表は回転させない
                 }
@@ -9400,6 +9674,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         return;
                     }
                     
+                    if (ann.locked && !(e.ctrlKey || e.metaKey)) return; // ★追加: ロック中は動かさない（選択だけ。Ctrl+ドラッグの複製はできる）
                     // ★追加: Ctrl(⌘)+ドラッグの場合、動かす前にこの場で複製し、以降は複製の方をドラッグ対象にする
                     let dragAnn = ann, dragShape = shape;
                     let isCtrlDuplicate = false, dupIndex = null; // ★追加: 複製かどうかとその挿入位置を覚えておく(Undo登録用)
@@ -9420,6 +9695,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const rect = container.getBoundingClientRect();
                     const startMouseX = e.clientX, startMouseY = e.clientY;
                     const startShapeLeft = dragAnn.left, startShapeTop = dragAnn.top;
+                    const sgMover = createSmartGuideMover(container, step, [dragAnn]); // ★追加: スマートガイド
                     // ★追加: ドラッグで挿入領域(画像外の余白含む)の外へ出してしまい、選択不能になるのを防ぐ
                     const marginBounds = getMarginClampBounds(container, container.closest('.media-area'));
                     const dragController = new AbortController();
@@ -9427,15 +9703,18 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const onMouseMove = (moveEvent) => {
                         const nowLocked = isAnnotationEditLocked(step.id);
                         if (nowLocked) { dragController.abort(); return; }
-                        const dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
-                        const dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                        let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
+                        let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                        if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
                         const newLeft = Math.max(marginBounds.minX, Math.min(marginBounds.maxX, startShapeLeft + dx));
                         const newTop = Math.max(marginBounds.minY, Math.min(marginBounds.maxY, startShapeTop + dy));
                         dragShape.style.left = `${newLeft}%`; dragShape.style.top = `${newTop}%`;
+                        if (sgMover) sgMover.show(newLeft - startShapeLeft, newTop - startShapeTop, moveEvent);
                     };
                     const onMouseUp = async () => {
                         try {
                             dragController.abort();
+                            if (sgMover) sgMover.end();
                             dragAnn.left = parseFloat(dragShape.style.left); dragAnn.top = parseFloat(dragShape.style.top);
                             if (isCtrlDuplicate && dragAnn.left === startShapeLeft && dragAnn.top === startShapeTop) {
                                 // ★修正: 動かさずに離した(=Ctrl+クリックしただけ)場合は、見えない複製が残らないよう取り消す
@@ -9479,13 +9758,19 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const rect = container.getBoundingClientRect();
                     const startMouseX = e.clientX, startMouseY = e.clientY;
                     const startShapeWidth = ann.width, startShapeHeight = ann.height;
+                    const sgMover = (ann.rotation || 0) === 0 ? createSmartGuideMover(container, step, [ann]) : null; // ★追加: スマートガイド（回転した図形は対象外）
                     const resizeController = new AbortController();
 
                     const onResizeMove = (moveEvent) => {
                         const nowLocked = isAnnotationEditLocked(step.id);
                         if (nowLocked) { resizeController.abort(); return; }
-                        const dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
-                        const dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                        let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
+                        let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                        if (sgMover) { // ★追加: スマートガイド。右の辺・下の辺を、ほかの図形の線へ吸着する（縦横比を保つときは、右の辺だけ）
+                            const keepRatio = (ann.type === 'image' && ann.aspectRatio) || ann.type === 'number' || moveEvent.shiftKey;
+                            const sn = sgMover.snapEdges(sgMover.box.l + ((startShapeWidth + dx) / 100) * rect.width, keepRatio ? null : sgMover.box.t + ((startShapeHeight + dy) / 100) * rect.height, moveEvent);
+                            dx += (sn.dx / rect.width) * 100; dy += (sn.dy / rect.height) * 100;
+                        }
                         let newW = Math.max(APP_CONFIG.SHAPE_MIN_SIZE_PCT, startShapeWidth + dx);
                         let newH = Math.max(APP_CONFIG.SHAPE_MIN_SIZE_PCT, startShapeHeight + dy);
 
@@ -9510,10 +9795,12 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
                         shape.style.width = `${newW}%`;
                         shape.style.height = `${newH}%`;
+                        if (sgMover) sgMover.showRect({ l: sgMover.box.l, t: sgMover.box.t, r: sgMover.box.l + (newW / 100) * rect.width, b: sgMover.box.t + (newH / 100) * rect.height }, moveEvent);
                     };
                     const onResizeUp = async () => {
                         try {
                             resizeController.abort();
+                            if (sgMover) sgMover.end();
                             ann.width = parseFloat(shape.style.width); ann.height = parseFloat(shape.style.height);
                             if (ann.width !== startShapeWidth || ann.height !== startShapeHeight) {
                                 pushUndoAction({
@@ -9540,7 +9827,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const currentLocked = isAnnotationEditLocked(step.id);
                 if (isLocked || currentLocked || ann.type === 'text') { e.preventDefault(); return; }
                 // （表のセルの右クリックは、セル自身の「行・列の追加と削除」メニューで処理する。表そのもののコピー・貼り付けは、左上の移動つまみ・セル以外の場所の右クリックで行う）
-                const singleToolCallback = ann.isLine ? null : () => openSizeModal(ann, container, step, reRenderCallback, shape);
+                const singleToolCallback = (ann.isLine || ann.locked) ? null : () => openSizeModal(ann, container, step, reRenderCallback, shape); // ★変更: ロック中はサイズ指定を出さない
                 const toolCallback = resolveMultiSelectToolCallback(ann, step, container, reRenderCallback, singleToolCallback);
                 openAnnotationContextMenu(e, ann, step, container, reRenderCallback, toolCallback);
             });
@@ -9570,6 +9857,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
             container.appendChild(shape);
         });
+        renderAnnotationBadges(container, step, reRenderCallback, isLocked); // ★追加: ロックのカギ・ガイドの基準の印
     }
 
     // ★追加: 表の中身を作る。セルは contenteditable で、そのまま入力できる。
@@ -11830,7 +12118,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 setTimeout(() => URL.revokeObjectURL(dataStr), 60000); // ダウンロード開始を待ってから解放する
                 const dlNode = document.createElement('a');
                 dlNode.setAttribute("href", dataStr);
-                dlNode.setAttribute("download", `procedure_backup_${new Date().toISOString().slice(0,10)}.json`);
+                dlNode.setAttribute("download", `仕事ナビ_手動保存_${new Date().toISOString().slice(0,10)}.json`);
                 document.body.appendChild(dlNode);
                 // ★注: 「名前を付けて保存」ダイアログはこの.click()が引き金になって表示されるため、
                 // 直後にポップアップを消すのが技術的に一番タイミングを合わせられる方法（ダイアログが
@@ -11936,7 +12224,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 }
                 try {
                     const handle = await window.showSaveFilePicker({
-                        suggestedName: 'procedure_backup_auto.json',
+                        suggestedName: '仕事ナビ_自動保存.json',
                         types: [{ description: 'JSON バックアップ', accept: { 'application/json': ['.json'] } }]
                     });
                     const perm = await handle.requestPermission({ mode: 'readwrite' });
@@ -13085,6 +13373,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
     // ★追加: 複数選択されているannotationをまとめてドラッグ移動する（相対位置を保ったまま平行移動。Undoは1回でまとめて戻せる）
     function startGroupAnnotationDrag(e, container, step, reRenderCallback, groupAnns) {
+        groupAnns = (groupAnns || []).filter(a => !a.locked); // ★追加: ロック中の図形は動かさない（ほかの選択中の図形だけ動く）
+        if (groupAnns.length === 0) return;
         const rect = container.getBoundingClientRect();
         const startMouseX = e.clientX, startMouseY = e.clientY;
         // ★追加: ドラッグで挿入領域(画像外の余白含む)の外へ出してしまい、選択不能になるのを防ぐ
@@ -13096,12 +13386,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         }));
         const dragController = new AbortController();
         const boxEl = container.querySelector('.ann-group-box'); // ★追加: グループ枠も一緒に追従させる
+        const sgMover = createSmartGuideMover(container, step, groupAnns); // ★追加: スマートガイド（選択全体の外枠で吸着）
 
         const onMove = (moveEvent) => {
             const nowLocked = isAnnotationEditLocked(step.id);
             if (nowLocked) { dragController.abort(); return; }
             let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
             let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+            if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
             // ★修正: 図形ごとに個別クランプすると選択図形どうしの相対位置が崩れるため、
             // 選択中の全図形(の代表点)が同時に範囲内へ収まるよう移動量(dx/dy)自体を制限する
             let dxLo = -Infinity, dxHi = Infinity, dyLo = -Infinity, dyHi = Infinity;
@@ -13133,11 +13425,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const bbox = computeGroupBoundingBox(originals.map(o => o.ann));
                 if (bbox) { boxEl.style.left = `${bbox.left}%`; boxEl.style.top = `${bbox.top}%`; }
             }
+            if (sgMover) sgMover.show(dx, dy, moveEvent);
         };
 
         const onUp = async () => {
             try {
                 dragController.abort();
+                if (sgMover) sgMover.end();
                 const subActions = [];
                 originals.forEach(o => {
                     if (o.isLine) {
@@ -13169,7 +13463,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const centerX = sRect.left + sRect.width / 2;
         const centerY = sRect.top + sRect.height / 2;
         const initialAnnRotation = anchorAnn.rotation || 0;
-        const originals = groupAnns.map(a => ({ ann: a, startRotation: a.rotation || 0 }));
+        const originals = groupAnns.filter(a => !a.locked).map(a => ({ ann: a, startRotation: a.rotation || 0 })); // ★変更: ロック中の図形は回さない
         const rotateController = new AbortController();
 
         const applyRotationToShape = (a) => {
@@ -13289,6 +13583,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     function duplicateAnnotationForCtrlDrag(step, srcAnn) {
         const cloned = { ...srcAnn, localId: generateId(), links: [], docLinks: [], memo: srcAnn.memo || '' };
         delete cloned.groupId; // グループの一員として複製されると紛らわしいため、複製後は単独の図形として扱う
+        stripLockAndGuideBase(cloned); // ★追加: 複製はロック・基準を引き継がない
         // ★追加: 番号付きスタンプ(memo連動)を複製すると同じ番号が2つ存在してしまうため、
         // 既存のコピー＆ペースト機能と同じく新規スタンプは番号なし(メモ非連動)にする
         if (cloned.type === 'image') { cloned.num = null; }
@@ -13309,6 +13604,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const results = srcAnns.map(src => {
             const cloned = { ...src, localId: generateId(), links: [], docLinks: [], memo: src.memo || '' };
             cloned.groupId = newGroupId;
+            stripLockAndGuideBase(cloned); // ★追加: 複製はロック・基準を引き継がない
             if (cloned.type === 'image') { cloned.num = null; } // ★追加: 単体版と同じく番号付きスタンプの重複を避ける
             const index = step.annotations.length;
             step.annotations.push(cloned);
@@ -13395,6 +13691,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     function startGroupAnnotationResize(e, container, step, reRenderCallback, groupId) {
         const rect = container.getBoundingClientRect();
         const members = (step.annotations || []).filter(a => a.groupId === groupId);
+        if (members.some(a => a.locked)) { showToast('ロック中の図形を含むグループは、大きさを変えられません'); return; } // ★追加
         const bbox = computeGroupBoundingBox(members);
         if (!bbox || bbox.width <= 0 || bbox.height <= 0) return;
         const startMouseX = e.clientX, startMouseY = e.clientY;
@@ -13483,6 +13780,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const startAnchorWidth = anchorAnn.width, startAnchorHeight = anchorAnn.height;
         if (typeof startAnchorWidth !== 'number' || typeof startAnchorHeight !== 'number' || startAnchorWidth <= 0 || startAnchorHeight <= 0) return;
         const originals = groupAnns
+            .filter(a => !a.locked) // ★追加: ロック中の図形は大きさを変えない
             .filter(a => !a.isLine && a.type !== 'text' && typeof a.width === 'number' && typeof a.height === 'number')
             .map(a => ({ ann: a, width: a.width, height: a.height }));
         if (originals.length === 0) return;
@@ -13991,6 +14289,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     async function mergeAnnotationsIntoBackground(step, container, reRenderCallback, targetAnns) {
         const beforeBlob = step.fileBlob || step.imageBlob;
         if (!beforeBlob) { alert('背景画像がありません。'); return; }
+        // ★追加: ロック中の図形は背景に統合しない（統合すると図形が消えるため、削除と同じ扱い）
+        const lockedInMerge = (targetAnns || []).filter(a => a.locked).length;
+        targetAnns = (targetAnns || []).filter(a => !a.locked);
+        if (lockedInMerge > 0) showToast(targetAnns.length === 0 ? 'ロック中の図形は背景に統合できません' : `ロック中の${lockedInMerge}個は統合しませんでした`);
         if (!targetAnns || targetAnns.length === 0) return;
 
         // ★変更: 以前はズーム中は実行不可にしていたが、ずれるのは画面px→実解像度の倍率(scale)だけであり、
@@ -14145,6 +14447,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
     // ★追加: 複数のannotationをまとめてUndo対応で削除する（単体削除もこれを1件配列で呼ぶ）
     async function deleteAnnotationsBatch(step, container, reRenderCallback, targets) {
+        // ★追加: ロック中の図形は消さない
+        const lockedCount = (targets || []).filter(a => a.locked).length;
+        targets = (targets || []).filter(a => !a.locked);
+        if (lockedCount > 0) showToast(targets.length === 0 ? 'ロック中の図形は削除できません' : `ロック中の${lockedCount}個は削除しませんでした`);
+        if (targets.length === 0) return;
         try {
             await flushPendingSave();
             const subActions = [];
@@ -14217,7 +14524,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         }
 
         const clonedList = srcList.map(src => {
-            const cloned = { ...src, localId: generateId(), links: [], memo: src.memo || '' };
+            const cloned = stripLockAndGuideBase({ ...src, localId: generateId(), links: [], memo: src.memo || '' }); // ★変更: 貼り付けた図形はロック・基準を引き継がない
             // ★変更: 図形(line以外・text以外)は幅・高さの両方をコピー元の実寸(px)基準で補正する
             if (!cloned.isLine && (cloned.type !== 'text' || cloned.boxed)) {
                 if (typeof cloned.width === 'number') cloned.width = cloned.width * scaleW;
@@ -14466,6 +14773,26 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             ungroupItem.style.display = 'none'; ungroupItem.onclick = null;
         }
 
+        // ★追加: 「ロック」「ロック解除」（複数選択に含まれていれば選択分をまとめて）・「ガイドの基準にする／解除」（右クリックした図形1つ）
+        const lockItem = document.getElementById('ann-ctx-lock');
+        const unlockItem = document.getElementById('ann-ctx-unlock');
+        const guideBaseItem = document.getElementById('ann-ctx-guidebase');
+        if (ann && lockItem && unlockItem && guideBaseItem) {
+            const lockTargets = (appState.selectedAnnotationIds && appState.selectedAnnotationIds.size > 1 && appState.selectedAnnotationIds.has(ann.localId))
+                ? (step.annotations || []).filter(a => appState.selectedAnnotationIds.has(a.localId)) : [ann];
+            const anyUnlocked = lockTargets.some(a => !a.locked), anyLocked = lockTargets.some(a => a.locked);
+            lockItem.style.display = anyUnlocked ? 'flex' : 'none';
+            lockItem.onclick = () => { hideMenu(); setAnnotationsLocked(step, lockTargets, true, container, reRenderCallback); };
+            unlockItem.style.display = anyLocked ? 'flex' : 'none';
+            unlockItem.onclick = () => { hideMenu(); setAnnotationsLocked(step, lockTargets, false, container, reRenderCallback); };
+            guideBaseItem.style.display = 'flex';
+            const labelEl = guideBaseItem.querySelector('.ann-ctx-label');
+            if (labelEl) labelEl.textContent = ann.guideBase ? 'ガイドの基準を解除' : 'ガイドの基準にする';
+            guideBaseItem.onclick = () => { hideMenu(); setGuideBaseAnnotation(step, ann, !ann.guideBase, container, reRenderCallback); };
+        } else {
+            [lockItem, unlockItem, guideBaseItem].forEach(el => { if (el) { el.style.display = 'none'; el.onclick = null; } });
+        }
+
         // ★変更: 「整列」は複数選択中のみ表示。クリック/ホバーで整列ボタン群のポップアップを開く
         const alignItem = document.getElementById('ann-ctx-align');
         const isMultiSelectedForAlign = ann && appState.selectedAnnotationIds && appState.selectedAnnotationIds.size > 1 && appState.selectedAnnotationIds.has(ann.localId);
@@ -14563,6 +14890,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
             const applyMove = (a, dx, dy) => {
                 if (dx === 0 && dy === 0) return;
+                if (a.locked) return; // ★追加: ロック中の図形は動かさない（揃える位置の基準にはなる）
                 const before = a.isLine ? { x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 } : { left: a.left, top: a.top };
                 if (a.isLine) { a.x1 += dx; a.x2 += dx; a.y1 += dy; a.y2 += dy; } else { a.left += dx; a.top += dy; }
                 const after = a.isLine ? { x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 } : { left: a.left, top: a.top };
@@ -14726,7 +15054,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         if (allText) {
             return () => openBulkTextToolbar(selectedAnns, step, container, reRenderCallback);
         } else if (allSizableShape) {
-            return () => openBulkSizeModal(selectedAnns, step, container, reRenderCallback);
+            const unlocked = selectedAnns.filter(a => !a.locked); // ★追加: ロック中の図形は大きさを変えない
+            if (unlocked.length === 0) return null;
+            return () => openBulkSizeModal(unlocked, step, container, reRenderCallback);
         }
         return null; // テキストと図形が混在する場合、または線・矢印が含まれる場合は「ツール」自体を出さない
     }
