@@ -174,8 +174,8 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.7.0';
-const PHONE_RELEASE = '2026-12-03';
+const PHONE_VERSION = '1.8.0';
+const PHONE_RELEASE = '2026-12-04';
 // TODOの帯の色（PC版と同じ。既定=青。他の5色は仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
 const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
 const TODO_BAR_COLORS = [
@@ -652,14 +652,14 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
             // ★修正: 期間指定TODOが完了した時、これまでは実際の完了日時がどこにも表示されなかったため、
             // 期間ラベルに実際の完了日時を併記するようにした
             const completedAtText = todo.completedAt ? `（${formatMonthDayTimeLabel(todo.completedAt)}）` : '';
-            labels.push({ text: `期間 ${formatMonthDayLabel(todo.periodStart)}〜${formatMonthDayLabel(todo.periodEnd)} 完了${completedAtText}`, color: '#2a9d5c' });
+            labels.push({ text: `期間 ${formatMonthDayLabel(todo.periodStart)}〜${formatMonthDayLabel(todo.periodEnd)} 完了${completedAtText}`, color: '#2a9d5c', editCompleted: true });
         } else if (todo.done && todo.scheduledAt) {
             // ★修正: 単独タスクが完了した時も、実際の完了日時を併記するようにした
             const completedAtText = todo.completedAt ? `（${formatMonthDayTimeLabel(todo.completedAt)}）` : '';
-            labels.push({ text: `${formatMonthDayLabel(todo.scheduledAt)}分 完了${completedAtText}`, color: '#2a9d5c' });
+            labels.push({ text: `${formatMonthDayLabel(todo.scheduledAt)}分 完了${completedAtText}`, color: '#2a9d5c', editCompleted: true });
         } else if (todo.done && todo.completedAt) {
             // ★修正: 日付だけでなく時刻まで表示するようにした
-            labels.push({ text: `完了: ${formatMonthDayTimeLabel(todo.completedAt)}`, color: '#2a9d5c' });
+            labels.push({ text: `完了: ${formatMonthDayTimeLabel(todo.completedAt)}`, color: '#2a9d5c', editCompleted: true });
         }
         return labels;
     }
@@ -1261,6 +1261,13 @@ function setTodoDone(t, done) {
   saveTodo(t);
   if (done) { generateNextRecurringTodoIfNeeded(t).then(() => { render(); }); }
 }
+// 完了日時のラベル。タップして日時を変えられる（点線の下線と✎で、押せることが分かるようにする）
+function completedLabel(t, l) {
+  const pk = h('input', { type: 'datetime-local', value: toLocalInput(t.completedAt), style: 'position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;', 'aria-label': '完了日時' });
+  pk.addEventListener('change', () => { const ms = pk.value ? new Date(pk.value).getTime() : NaN; if (isNaN(ms)) return; t.completedAt = ms; saveTodo(t); });
+  const open = () => { if (pk.showPicker) { try { pk.showPicker(); return; } catch (e) {} } pk.focus(); pk.click(); };
+  return h('span', { style: `color:${l.color}; border-bottom:1px dashed currentColor; cursor:pointer; padding:4px 0;`, role: 'button', title: 'タップで完了日時を変更', onclick: open }, l.text + ' ✎', pk);
+}
 function todoRow(t, backBuilder) {
   const after = () => { if (backBuilder) openSheetKeep(backBuilder); };
   const labels = getTodoDateLabels(t);
@@ -1268,7 +1275,7 @@ function todoRow(t, backBuilder) {
   return h('div', { class: 'item' + (t.done ? ' done' : '') },
     h('input', { type: 'checkbox', class: 'chk', checked: t.done, onchange: (e) => { setTodoDone(t, e.target.checked); after(); } }),
     h('div', { class: 'body' }, h('div', { class: 'txt' }, t.text),
-      (labels.length || rec) ? h('div', { class: 'lab' }, labels.map(l => h('span', { style: `color:${l.color}` }, l.text)), rec ? h('span', { style: 'color:var(--sub)' }, icon('repeat', 12), ' ' + rec) : null) : null),
+      (labels.length || rec) ? h('div', { class: 'lab' }, labels.map(l => (l.editCompleted && t.done && t.completedAt) ? completedLabel(t, l) : h('span', { style: `color:${l.color}` }, l.text)), rec ? h('span', { style: 'color:var(--sub)' }, icon('repeat', 12), ' ' + rec) : null) : null),
     h('div', { class: 'acts' },
       h('button', { 'aria-label': '編集', onclick: () => editTodo(t, backBuilder) }, icon('pencil', 18)),
       h('button', { 'aria-label': '削除', onclick: () => deleteTodoAsk(t, backBuilder) }, icon('x', 18))));

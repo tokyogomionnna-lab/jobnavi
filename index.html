@@ -2208,8 +2208,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.22.0';
-    const APP_RELEASE_DATE = '2026-12-03';
+    const APP_VERSION = '1.23.0';
+    const APP_RELEASE_DATE = '2026-12-04';
     let db;
 
     const QUALITY_SETTINGS = {
@@ -17467,14 +17467,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             // ★修正: 期間指定TODOが完了した時、これまでは実際の完了日時がどこにも表示されなかったため、
             // 期間ラベルに実際の完了日時を併記するようにした
             const completedAtText = todo.completedAt ? `（${formatMonthDayTimeLabel(todo.completedAt)}）` : '';
-            labels.push({ text: `期間 ${formatMonthDayLabel(todo.periodStart)}〜${formatMonthDayLabel(todo.periodEnd)} 完了${completedAtText}`, color: '#2a9d5c' });
+            labels.push({ text: `期間 ${formatMonthDayLabel(todo.periodStart)}〜${formatMonthDayLabel(todo.periodEnd)} 完了${completedAtText}`, color: '#2a9d5c', editCompleted: true });
         } else if (todo.done && todo.scheduledAt) {
             // ★修正: 単独タスクが完了した時も、実際の完了日時を併記するようにした
             const completedAtText = todo.completedAt ? `（${formatMonthDayTimeLabel(todo.completedAt)}）` : '';
-            labels.push({ text: `${formatMonthDayLabel(todo.scheduledAt)}分 完了${completedAtText}`, color: '#2a9d5c' });
+            labels.push({ text: `${formatMonthDayLabel(todo.scheduledAt)}分 完了${completedAtText}`, color: '#2a9d5c', editCompleted: true });
         } else if (todo.done && todo.completedAt) {
             // ★修正: 日付だけでなく時刻まで表示するようにした
-            labels.push({ text: `完了: ${formatMonthDayTimeLabel(todo.completedAt)}`, color: '#2a9d5c' });
+            labels.push({ text: `完了: ${formatMonthDayTimeLabel(todo.completedAt)}`, color: '#2a9d5c', editCompleted: true });
         }
         return labels;
     }
@@ -19241,10 +19241,31 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         if (dateLabels.length > 0) {
             const dateRow = document.createElement('span');
             dateRow.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
-            dateLabels.forEach(({ text, color }) => {
+            dateLabels.forEach(({ text, color, editCompleted }) => {
                 const info = document.createElement('span');
                 info.textContent = text;
                 info.style.cssText = `font-size:11px; color:${color};`;
+                if (editCompleted && todo.done && todo.completedAt) {
+                    // ★追加: 完了日時は、クリックして変更できる（点線の下線＋✎で、押せることが分かるようにする）
+                    info.textContent = text + ' ✎';
+                    info.title = 'クリックで完了日時を変更';
+                    info.style.cssText += ' cursor:pointer; border-bottom:1px dashed currentColor;';
+                    const pk = document.createElement('input');
+                    pk.type = 'datetime-local';
+                    pk.value = toDatetimeLocalValue(todo.completedAt);
+                    pk.style.cssText = 'position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;';
+                    pk.addEventListener('change', async () => {
+                        const ms = pk.value ? new Date(pk.value).getTime() : NaN;
+                        if (isNaN(ms)) return;
+                        try {
+                            todo.completedAt = ms;
+                            await dbOp('calendarTodos', 'readwrite', st => st.put(todo));
+                            await onChanged();
+                        } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                    });
+                    info.addEventListener('click', () => { if (pk.showPicker) { try { pk.showPicker(); return; } catch (e) {} } pk.focus(); pk.click(); });
+                    dateRow.appendChild(pk);
+                }
                 dateRow.appendChild(info);
             });
             textGroup.appendChild(dateRow);
@@ -19320,9 +19341,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         label.style.cssText = 'font-size:13px; min-width:0; word-break:break-all;';
         textGroup.appendChild(label);
         const doneLabel = document.createElement('span');
-        doneLabel.textContent = `完了: ${formatCalendarDateTime(item.completedAt)}`;
+        doneLabel.textContent = `完了: ${formatCalendarDateTime(item.completedAt)} ✎`;
         doneLabel.title = 'クリックで完了日時を変更';
-        doneLabel.style.cssText = 'font-size:11px; color:#2a9d5c; cursor:pointer; width:fit-content;';
+        doneLabel.style.cssText = 'font-size:11px; color:#2a9d5c; cursor:pointer; width:fit-content; border-bottom:1px dashed currentColor;';
         const hiddenInput = document.createElement('input');
         hiddenInput.type = 'datetime-local';
         const cd = new Date(item.completedAt);
