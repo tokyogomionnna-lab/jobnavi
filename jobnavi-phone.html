@@ -187,7 +187,7 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.10.0';
+const PHONE_VERSION = '1.10.1';
 const PHONE_RELEASE = '2026-12-07';
 // TODOの帯の色（PC版と同じ。既定=青。他の5色は仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
 const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
@@ -1414,11 +1414,16 @@ function completedLabel(t, l) {
 function todoRow(t, backBuilder, opts = {}) {
   const after = () => { if (backBuilder) openSheetKeep(backBuilder); };
   const onChk = (e) => {
-    // 日の詳細では、完了のチェックを外す前に確認する（完了した日時が分からなくならないように）
-    if (opts.confirmUndone && !e.target.checked && t.done) {
+    // どこで外しても、完了のチェックを外す前に確認する（完了した日時が分からなくならないように）
+    if (!e.target.checked && t.done) {
       e.target.checked = true;
       const when = typeof t.completedAt === 'number' ? `${formatMonthDayTimeLabel(t.completedAt)} に完了しています。` : '';
-      confirmSheetBack(backBuilder, `「${t.text}」\n${when}\n完了を取り消しますか？`, '取り消す', () => setTodoDone(t, false));
+      const msg = `「${t.text}」\n${when}\n完了を取り消しますか？`;
+      if (backBuilder) confirmSheetBack(backBuilder, msg, '取り消す', () => setTodoDone(t, false));
+      else openSheet(sh => sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card', style: 'white-space:pre-wrap' }, msg),
+        h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' },
+          h('button', { class: 'btn', onclick: closeSheet }, 'キャンセル'),
+          h('button', { class: 'btn danger', onclick: () => { setTodoDone(t, false); closeSheet(); } }, '取り消す'))));
       return;
     }
     setTodoDone(t, e.target.checked); after();

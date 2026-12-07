@@ -2241,8 +2241,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.27.0';
-    const APP_RELEASE_DATE = '2026-12-07';
+    const APP_VERSION = '1.28.0';
+    const APP_RELEASE_DATE = '2026-12-08';
     let db;
 
     const QUALITY_SETTINGS = {
@@ -5977,14 +5977,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const subActions = [];
                 targets.forEach(a => {
                     const before = a.isLine ? { x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 } : { left: a.left, top: a.top };
+                    const mv = clampToMoveRange(computeAnnotationMoveRange(container, a, marginBounds), dx, dy); // ★変更: 見た目の外枠で判定（1/10は画面内に残す）
                     if (a.isLine) {
-                        a.x1 = Math.max(marginBounds.minX, Math.min(marginBounds.maxX, a.x1 + dx));
-                        a.x2 = Math.max(marginBounds.minX, Math.min(marginBounds.maxX, a.x2 + dx));
-                        a.y1 = Math.max(marginBounds.minY, Math.min(marginBounds.maxY, a.y1 + dy));
-                        a.y2 = Math.max(marginBounds.minY, Math.min(marginBounds.maxY, a.y2 + dy));
+                        a.x1 += mv.dx; a.x2 += mv.dx; a.y1 += mv.dy; a.y2 += mv.dy;
                     } else {
-                        a.left = Math.max(marginBounds.minX, Math.min(marginBounds.maxX, a.left + dx));
-                        a.top = Math.max(marginBounds.minY, Math.min(marginBounds.maxY, a.top + dy));
+                        a.left += mv.dx; a.top += mv.dy;
                     }
                     const after = a.isLine ? { x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 } : { left: a.left, top: a.top };
                     subActions.push({ type: 'transform', stepId: step.id, localId: a.localId, before, after });
@@ -8849,6 +8846,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const rect = container.getBoundingClientRect();
                     const startMouseX = e.clientX, startMouseY = e.clientY;
                     const startX1 = dragAnn.x1, startY1 = dragAnn.y1, startX2 = dragAnn.x2, startY2 = dragAnn.y2;
+                    let lineMoveRange = null; // ★追加: 動かせる範囲（最初に動かしたときに計算する）
                     const sgMover = createSmartGuideMover(container, step, [dragAnn]); // ★追加: スマートガイド
                     // ★追加: ドラッグで挿入領域(画像外の余白含む)の外へ出してしまい、選択不能になるのを防ぐ
                     const marginBounds = getMarginClampBounds(container, container.closest('.media-area'));
@@ -8862,8 +8860,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
                         // ★修正: 端点ごとに別々にクランプすると線が伸び縮みしてしまうため、
                         // 両端点が同時に範囲内へ収まるよう移動量(dx/dy)自体を制限する
-                        dx = Math.max(marginBounds.minX - Math.min(startX1, startX2), Math.min(marginBounds.maxX - Math.max(startX1, startX2), dx));
-                        dy = Math.max(marginBounds.minY - Math.min(startY1, startY2), Math.min(marginBounds.maxY - Math.max(startY1, startY2), dy));
+                        if (!lineMoveRange) lineMoveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 見た目の外枠で判定し、1/10が画面内に残るところまで外へ出せる
+                        ({ dx, dy } = clampToMoveRange(lineMoveRange, dx, dy));
                         dragAnn.x1 = startX1 + dx; dragAnn.y1 = startY1 + dy;
                         dragAnn.x2 = startX2 + dx; dragAnn.y2 = startY2 + dy;
                         updateLineView(dragShape, dragAnn, dragH1, dragH2);
@@ -9426,6 +9424,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         const rect = container.getBoundingClientRect();
                         const startMouseX = e.clientX, startMouseY = e.clientY;
                         const startShapeLeft = dragAnn.left, startShapeTop = dragAnn.top;
+                        let moveRange = null; // ★追加: 動かせる範囲（最初に動かしたときに計算する）
                         const sgMover = createSmartGuideMover(container, step, [dragAnn]); // ★追加: スマートガイド
                         // ★追加: ドラッグで挿入領域(画像外の余白含む)の外へ出してしまい、選択不能になるのを防ぐ
                         const marginBounds = getMarginClampBounds(container, container.closest('.media-area'));
@@ -9437,8 +9436,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
                             let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
                             if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
-                            const newLeft = Math.max(marginBounds.minX, Math.min(marginBounds.maxX, startShapeLeft + dx));
-                            const newTop = Math.max(marginBounds.minY, Math.min(marginBounds.maxY, startShapeTop + dy));
+                            if (!moveRange) moveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 回転後の見た目の外枠で判定（1/10は画面内に残す）
+                            const mv = clampToMoveRange(moveRange, dx, dy);
+                            const newLeft = startShapeLeft + mv.dx;
+                            const newTop = startShapeTop + mv.dy;
                             dragShape.style.left = `${newLeft}%`; dragShape.style.top = `${newTop}%`;
                             if (sgMover) sgMover.show(newLeft - startShapeLeft, newTop - startShapeTop, moveEvent);
                             const toolbarEl = container.querySelector('.text-mini-toolbar');
@@ -9718,6 +9719,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const rect = container.getBoundingClientRect();
                     const startMouseX = e.clientX, startMouseY = e.clientY;
                     const startShapeLeft = dragAnn.left, startShapeTop = dragAnn.top;
+                    let moveRange = null; // ★追加: 動かせる範囲（最初に動かしたときに計算する）
                     const sgMover = createSmartGuideMover(container, step, [dragAnn]); // ★追加: スマートガイド
                     // ★追加: ドラッグで挿入領域(画像外の余白含む)の外へ出してしまい、選択不能になるのを防ぐ
                     const marginBounds = getMarginClampBounds(container, container.closest('.media-area'));
@@ -9729,8 +9731,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
                         let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
                         if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
-                        const newLeft = Math.max(marginBounds.minX, Math.min(marginBounds.maxX, startShapeLeft + dx));
-                        const newTop = Math.max(marginBounds.minY, Math.min(marginBounds.maxY, startShapeTop + dy));
+                        if (!moveRange) moveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 回転後の見た目の外枠で判定（1/10は画面内に残す）
+                        const mv = clampToMoveRange(moveRange, dx, dy);
+                        const newLeft = startShapeLeft + mv.dx;
+                        const newTop = startShapeTop + mv.dy;
                         dragShape.style.left = `${newLeft}%`; dragShape.style.top = `${newTop}%`;
                         if (sgMover) sgMover.show(newLeft - startShapeLeft, newTop - startShapeTop, moveEvent);
                     };
@@ -10447,6 +10451,22 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: container(画像の枠)を基準に、mediaArea(表示エリア全体)の外周がどの%座標に相当するかを計算する。
     // 画像の外側の余白にも図形などを配置できるよう、位置のクランプ範囲をこの値まで広げるために使う
     // （画像切り抜き用の選択範囲だけは、実際の画像の中でしか意味を持たないため、これは適用せず0〜100%のまま）
+    // ★追加(v1.28.0): 図形を動かせる範囲。回転後の見た目の外枠で判定し、図形の1/10(幅・高さそれぞれ)が
+    // 余白を含む画面の中に残るところまで、画面の外へ出せる。今の位置からの移動量(%)の下限・上限を返す
+    const MOVE_KEEP_VISIBLE_RATIO = 0.1;
+    function computeAnnotationMoveRange(container, ann, marginBounds) {
+        const cr = container.getBoundingClientRect();
+        const r = (cr.width && cr.height) ? sgRectOfAnn(container, ann) : null;
+        if (!r) return { dxLo: -Infinity, dxHi: Infinity, dyLo: -Infinity, dyHi: Infinity };
+        const vl = (r.l / cr.width) * 100, vr = (r.r / cr.width) * 100, vt = (r.t / cr.height) * 100, vb = (r.b / cr.height) * 100;
+        const kw = (vr - vl) * MOVE_KEEP_VISIBLE_RATIO, kh = (vb - vt) * MOVE_KEEP_VISIBLE_RATIO;
+        return { // 今すでに範囲の外にある図形が、動かした瞬間に飛ばないよう、0は必ず含める
+            dxLo: Math.min(0, marginBounds.minX + kw - vr), dxHi: Math.max(0, marginBounds.maxX - kw - vl),
+            dyLo: Math.min(0, marginBounds.minY + kh - vb), dyHi: Math.max(0, marginBounds.maxY - kh - vt)
+        };
+    }
+    const clampToMoveRange = (range, dx, dy) => ({ dx: Math.max(range.dxLo, Math.min(range.dxHi, dx)), dy: Math.max(range.dyLo, Math.min(range.dyHi, dy)) });
+
     function getMarginClampBounds(container, mediaArea) {
         const containerRect = container.getBoundingClientRect();
         if (!mediaArea || containerRect.width === 0 || containerRect.height === 0) {
@@ -13418,6 +13438,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const dragController = new AbortController();
         const boxEl = container.querySelector('.ann-group-box'); // ★追加: グループ枠も一緒に追従させる
         const sgMover = createSmartGuideMover(container, step, groupAnns); // ★追加: スマートガイド（選択全体の外枠で吸着）
+        const groupMoveRanges = originals.map(o => computeAnnotationMoveRange(container, o.ann, marginBounds)); // ★追加: 動かせる範囲
 
         const onMove = (moveEvent) => {
             const nowLocked = isAnnotationEditLocked(step.id);
@@ -13427,19 +13448,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
             // ★修正: 図形ごとに個別クランプすると選択図形どうしの相対位置が崩れるため、
             // 選択中の全図形(の代表点)が同時に範囲内へ収まるよう移動量(dx/dy)自体を制限する
+            // ★変更: 図形ごとに、回転後の見た目の外枠の1/10が画面内に残る範囲を求め、その重なりで制限する
             let dxLo = -Infinity, dxHi = Infinity, dyLo = -Infinity, dyHi = Infinity;
-            originals.forEach(o => {
-                if (o.isLine) {
-                    dxLo = Math.max(dxLo, marginBounds.minX - Math.min(o.x1, o.x2));
-                    dxHi = Math.min(dxHi, marginBounds.maxX - Math.max(o.x1, o.x2));
-                    dyLo = Math.max(dyLo, marginBounds.minY - Math.min(o.y1, o.y2));
-                    dyHi = Math.min(dyHi, marginBounds.maxY - Math.max(o.y1, o.y2));
-                } else {
-                    dxLo = Math.max(dxLo, marginBounds.minX - o.left);
-                    dxHi = Math.min(dxHi, marginBounds.maxX - o.left);
-                    dyLo = Math.max(dyLo, marginBounds.minY - o.top);
-                    dyHi = Math.min(dyHi, marginBounds.maxY - o.top);
-                }
+            groupMoveRanges.forEach(r => {
+                dxLo = Math.max(dxLo, r.dxLo); dxHi = Math.min(dxHi, r.dxHi);
+                dyLo = Math.max(dyLo, r.dyLo); dyHi = Math.min(dyHi, r.dyHi);
             });
             if (dxLo <= dxHi) dx = Math.max(dxLo, Math.min(dxHi, dx));
             if (dyLo <= dyHi) dy = Math.max(dyLo, Math.min(dyHi, dy));
@@ -19777,8 +19790,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         cb.checked = todo.done;
         cb.style.marginTop = '3px';
         cb.addEventListener('change', async () => {
-            // ★追加: 日の詳細では、完了のチェックを外す前に確認する（完了した日時が分からなくならないように）
-            if (opts.confirmUndone && !cb.checked && todo.done) {
+            // ★変更: どこで外しても、完了のチェックを外す前に確認する（完了した日時が分からなくならないように）
+            if (!cb.checked && todo.done) {
                 cb.checked = true; // 確認が済むまでは、チェックを残しておく
                 const r = cb.getBoundingClientRect();
                 const when = typeof todo.completedAt === 'number' ? `${formatCalendarDateTime(todo.completedAt)} に完了しています。\n` : '';
@@ -20596,6 +20609,24 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 cb.checked = todo.done;
                 cb.style.flexShrink = '0';
                 cb.addEventListener('change', async () => {
+                    // ★追加: 完了のチェックを外す前に確認する
+                    if (!cb.checked && todo.done) {
+                        cb.checked = true;
+                        const r = cb.getBoundingClientRect();
+                        const when = typeof todo.completedAt === 'number' ? `${formatCalendarDateTime(todo.completedAt)} に完了しています。\n` : '';
+                        showPopup(r.left + r.width / 2, r.top, `「${todo.text}」\n${when}完了を取り消しますか？`, async () => {
+                            try {
+                                todo.done = false; todo.completedAt = null;
+                                await dbOp('calendarTodos', 'readwrite', s => s.put(todo));
+                                await renderQuickTodoListPopup();
+                                repositionQuickTodoListPopup();
+                                renderCalendarTodos();
+                                updateCalendarBadge();
+                                if (calendarViewMode === 'monthly') renderCalendarMonthView();
+                            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                        }, '取り消す');
+                        return;
+                    }
                     try {
                         todo.done = cb.checked;
                         todo.completedAt = cb.checked ? Date.now() : null;
