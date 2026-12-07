@@ -100,6 +100,19 @@ nav button.active{ color:var(--accent); font-weight:bold; }
 @keyframes slideL{ from{ transform:translateX(40px); opacity:.3; } to{ transform:none; opacity:1; } }
 @keyframes slideR{ from{ transform:translateX(-40px); opacity:.3; } to{ transform:none; opacity:1; } }
 .modebar{ padding:0 12px 6px; display:flex; }
+.tagbar{ display:flex; flex-wrap:wrap; gap:6px; padding:0 12px 8px; }
+.tagpill{ display:inline-flex; align-items:center; padding:4px 12px; border-radius:14px; border:1px solid rgba(0,0,0,.25); color:#1a1a1a; font-size:13px; line-height:1.4; white-space:nowrap; font-family:inherit; }
+button.tagpill{ cursor:pointer; min-height:34px; }
+.tagpill.active{ border:2px solid var(--text); font-weight:bold; }
+.tagpill.small{ padding:0 7px; font-size:11px; border-radius:9px; min-height:0; margin-right:4px; }
+.tagchips{ display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+.tagcolors{ display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.tagsw{ width:32px; height:32px; border-radius:8px; padding:0; border:1px solid var(--line); cursor:pointer; box-sizing:border-box; }
+.tagsw.sel{ border:3px solid var(--text); }
+.tagmanage{ margin-top:8px; padding:8px; border:1px solid var(--line); border-radius:10px; }
+.tagmrow{ padding:6px 0; border-bottom:1px solid var(--line); } .tagmrow:last-child{ border-bottom:none; }
+.tglhead{ font-size:12px; font-weight:bold; color:var(--sub); margin:10px 2px 4px; }
+
 .btn.modeon{ border-color:#2a9d5c; color:#1d7a45; font-weight:bold; }
 .mframe{ margin:0 2px; border:3px solid transparent; border-radius:10px; transition:border-color .15s; }
 .mframe.on{ border-color:#2a9d5c; background:rgba(42,157,92,.06); }
@@ -174,8 +187,8 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.8.0';
-const PHONE_RELEASE = '2026-12-04';
+const PHONE_VERSION = '1.9.0';
+const PHONE_RELEASE = '2026-12-07';
 // TODOの帯の色（PC版と同じ。既定=青。他の5色は仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
 const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
 const TODO_BAR_COLORS = [
@@ -183,8 +196,26 @@ const TODO_BAR_COLORS = [
   { value: '#cfd3da', name: 'グレー' }, { value: '#dcc09a', name: '茶' }
 ];
 function normalizeTodoBarColor(c) { return TODO_BAR_COLORS.some(x => x.value === c) ? c : null; }
-function todoBarColorOf(todo) { return (todo && normalizeTodoBarColor(todo.color)) || TODO_DEFAULT_BAR_COLOR; }
+function todoBarColorOf(todo) { const tg = todoTagsOf(todo)[0]; if (tg) return tg.color; return (todo && normalizeTodoBarColor(todo.color)) || TODO_DEFAULT_BAR_COLOR; } // 先頭のタグの色（無ければ以前の帯の色→標準の青）
 function todoColorField(color) { const c = normalizeTodoBarColor(color); return c ? { color: c } : {}; }
+// TODOのタグ（PC版と同じ。タグ一覧 { id: { id, name, color, updatedAt } } と、todo.tags = [タグID, ...]。同期は tag:ID）
+const TODO_TAG_COLORS = TODO_BAR_COLORS.concat([
+  { value: '#c8e38a', name: '黄緑' }, { value: '#ff9e8a', name: '朱' }, { value: '#9fb4f5', name: '藍' },
+  { value: '#cfc47a', name: 'オリーブ' }, { value: '#e6b3e0', name: '薄紫' }
+]);
+let todoTags = {};
+function saveTag(tag) { tag.updatedAt = Date.now(); todoTags = { ...todoTags, [tag.id]: tag }; delete S.tomb['tag:' + tag.id]; afterChange(true); }
+function removeTag(id) { const nx = { ...todoTags }; delete nx[id]; todoTags = nx; S.tomb['tag:' + id] = Date.now(); afterChange(true); }
+function findOrCreateTag(name, color) {
+  const nm = String(name || '').trim().slice(0, 30); if (!nm) return null;
+  const hit = Object.values(todoTags).find(t => t.name === nm); if (hit) return hit;
+  const maxOrder = Math.max(0, ...Object.values(todoTags).map(t => t.sortOrder || 0));
+  const tag = { id: generateId(), name: nm, color: normalizeTodoTagColor(color), sortOrder: maxOrder + 1 };
+  saveTag(tag); return tag;
+}
+function tagPill(tag, opts = {}) {
+  return h(opts.onclick ? 'button' : 'span', { type: opts.onclick ? 'button' : null, class: 'tagpill' + (opts.active ? ' active' : '') + (opts.small ? ' small' : ''), style: `background:${tag.color}`, onclick: opts.onclick || null }, opts.label || tag.name);
+}
 
 // ======== PCアプリ(Gomi Jobnavi)から、そのまま取り込んだ計算ルール ========
 // 祝日・繰り返し・実施月の判定・同期データの検査は、PCと同じコードを使います（PCと判定がずれないようにするため）
@@ -581,7 +612,8 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
         };
         if (typeof todo.sourceRef === 'string') result.sourceRef = todo.sourceRef;
         if (typeof todo.recurrenceNominalAt === 'number') result.recurrenceNominalAt = todo.recurrenceNominalAt; // ★追加: 休日の補正前の本来の日付
-        { const bc = normalizeTodoBarColor(todo.color); if (bc) result.color = bc; } // ★追加: 帯の色
+        { const bc = normalizeTodoBarColor(todo.color); if (bc) result.color = bc; } // ★追加: 帯の色（以前の版で付けたもの）
+        { const tg = normalizeTodoTagIds(todo.tags); if (tg.length) result.tags = tg; } // ★追加: タグ
         if (todo.showFromMonthStart === true) result.showFromMonthStart = true; // ★追加: 月カレンダーから追加した印(その月になるまで予定に入る)
         return result;
     }
@@ -717,6 +749,35 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
         return { periodStart, periodEnd };
     }
 
+    function normalizeTodoTagColor(c) { return TODO_TAG_COLORS.some(x => x.value === c) ? c : TODO_TAG_COLORS[0].value; }
+
+    function sanitizeTodoTags(obj) {
+        const out = {};
+        if (!obj || typeof obj !== 'object') return out;
+        Object.keys(obj).forEach(k => {
+            const v = obj[k];
+            if (typeof k !== 'string' || !k || k.length > 64 || !v || typeof v !== 'object') return;
+            const name = typeof v.name === 'string' ? v.name.trim().slice(0, 30) : '';
+            if (!name) return;
+            out[k] = { id: k, name, color: normalizeTodoTagColor(v.color) };
+            if (typeof v.sortOrder === 'number') out[k].sortOrder = v.sortOrder;
+            if (typeof v.updatedAt === 'number') out[k].updatedAt = v.updatedAt;
+        });
+        return out;
+    }
+
+    function normalizeTodoTagIds(arr) {
+        if (!Array.isArray(arr)) return [];
+        const seen = new Set();
+        return arr.filter(x => typeof x === 'string' && x && x.length <= 64 && !seen.has(x) && seen.add(x)).slice(0, 20);
+    }
+
+    function todoTagsField(tags) { const t = normalizeTodoTagIds(tags); return t.length ? { tags: t } : {}; }
+
+    function todoTagsOf(todo) { return normalizeTodoTagIds(todo && todo.tags).map(id => todoTags[id]).filter(Boolean); }
+
+    function sortedTodoTags() { return Object.values(todoTags).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || a.name.localeCompare(b.name, 'ja')); }
+
     async function generateNextRecurringTodoIfNeeded(todo) {
         if (!todo.recurrence || !todo.done) return;
         try {
@@ -746,7 +807,8 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
                 completedAt: null,
                 scheduledAt: null,
                 recurrence: nextRecurrence,
-                ...todoColorField(todo.color)
+                ...todoColorField(todo.color),
+                ...todoTagsField(todo.tags)
             };
             if (isMonthlyPeriod) {
                 const d = new Date(nextMs);
@@ -786,7 +848,7 @@ function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(flushState,
 async function flushState() {
   clearTimeout(saveTimer); saveTimer = null;
   try {
-    await kvSet('state', { entries: S.entries, todos: S.todos, notes: calendarNotes, holidays: holidayOverrides, tomb: S.tomb, cfg: S.cfg, sync: S.sync });
+    await kvSet('state', { entries: S.entries, todos: S.todos, notes: calendarNotes, holidays: holidayOverrides, tags: todoTags, tomb: S.tomb, cfg: S.cfg, sync: S.sync });
   } catch (e) { if (!saveFailedShown) { saveFailedShown = true; toast('この端末に保存できませんでした: ' + (e && e.message || e)); } }
 }
 async function loadState() {
@@ -797,6 +859,7 @@ async function loadState() {
   S.todos = v.todos && typeof v.todos === 'object' ? v.todos : {};
   calendarNotes = sanitizeCalendarNotes(v.notes);
   holidayOverrides = sanitizeHolidayOverrides(v.holidays);
+  todoTags = sanitizeTodoTags(v.tags);
   S.tomb = v.tomb && typeof v.tomb === 'object' ? v.tomb : {};
   S.cfg = (v.cfg && typeof v.cfg.url === 'string' && typeof v.cfg.keyB64 === 'string' && typeof v.cfg.authHex === 'string') ? v.cfg : null;
   S.sync = { since: (v.sync && Number(v.sync.since)) || 0, pushed: (v.sync && v.sync.pushed && typeof v.sync.pushed === 'object') ? v.sync.pushed : {} };
@@ -956,6 +1019,7 @@ function renderMonth(main) {
   main.append(h('div', { class: 'modebar' }, h('button', { type: 'button', class: 'btn small' + (completedMode ? ' modeon' : ''), 'aria-pressed': completedMode ? 'true' : 'false',
     onclick: () => { todoDateMode = completedMode ? 'registered' : 'completed'; try { localStorage.setItem('jobnaviDateMode', todoDateMode); } catch (e) { /* 保存できなくても今回は反映 */ } render(); } },
     completedMode ? 'TODO表示: 完了日' : 'TODO表示: 登録日')));
+  { const tags = sortedTodoTags(); if (tags.length) main.append(h('div', { class: 'tagbar' }, tags.map(tag => tagPill(tag, { onclick: () => openTagList(tag.id) })))); } // タグボタン: 押すと、そのタグのTODOを一覧表示
   const mframe = h('div', { class: 'mframe' + (completedMode ? ' on' : '') });
   mframe.append(h('div', { class: 'dow' }, ['日', '月', '火', '水', '木', '金', '土'].map(d => h('span', null, d))));
   const first = new Date(year, month, 1), startW = first.getDay(), dim = new Date(year, month + 1, 0).getDate();
@@ -1028,6 +1092,28 @@ function renderMonth(main) {
 }
 
 // ---- 日付の詳細 ----
+// タグのTODO一覧（完了も含む。月カレンダーの表示日の新しい順）
+function openTagList(tagId) {
+  const builder = (sh) => {
+    const tag = todoTags[tagId];
+    if (!tag) { sh.append(sheetHead('タグ'), h('div', { class: 'card' }, 'このタグは削除されました')); return; }
+    const list = Object.values(S.todos).filter(t => normalizeTodoTagIds(t.tags).includes(tagId));
+    const tsOf = t => (typeof t.periodStart === 'number' && typeof t.periodEnd === 'number') ? t.periodStart : (todoDisplayTs(t) || t.createdAt || 0);
+    list.sort((a, b) => tsOf(b) - tsOf(a));
+    sh.append(sheetHead(`タグ「${tag.name}」`), h('div', { style: 'font-size:12px; color:var(--sub); margin:-4px 0 8px' }, `${list.length}件（完了を含む）`));
+    if (!list.length) { sh.append(h('div', { class: 'card' }, 'このタグのTODOはありません')); return; }
+    let lastLabel = '';
+    list.forEach(t => {
+      const d = new Date(tsOf(t)), label = `${d.getFullYear()}年${d.getMonth() + 1}月`;
+      if (label !== lastLabel) { sh.append(h('div', { class: 'tglhead' }, label)); lastLabel = label; }
+      const row = todoRow(t, builder);
+      const body = row.querySelector('.body');
+      if (body) body.append(h('div', { class: 'lab' }, todoTagsOf(t).map(tg => tagPill(tg, { small: true }))));
+      sh.append(row);
+    });
+  };
+  openSheetKeep(builder);
+}
 function openDay(d) {
   const builder = (sh) => {
     const y = d.getFullYear(), m = d.getMonth(), day = d.getDate();
@@ -1147,17 +1233,59 @@ function buildScheduleEditor(st, fallbackAnchor) {
     endCount.style.display = endType.value === 'count' ? '' : 'none';
   }
   type.addEventListener('change', refresh); endType.addEventListener('change', refresh);
-  let chosenColor = normalizeTodoBarColor(st.color);
-  const swWrap = h('div', { style: 'display:flex; gap:8px; align-items:center; flex-wrap:wrap' });
-  const paintSw = () => {
-    swWrap.innerHTML = '';
-    [{ value: null, name: '標準(青)', css: TODO_DEFAULT_BAR_COLOR }].concat(TODO_BAR_COLORS.map(c => ({ value: c.value, name: c.name, css: c.value }))).forEach(c => {
-      const sel = chosenColor === c.value;
-      swWrap.append(h('button', { type: 'button', 'aria-label': '帯の色: ' + c.name, 'aria-pressed': sel ? 'true' : 'false', style: `width:40px; height:40px; border-radius:10px; padding:0; cursor:pointer; background:${c.css}; border:${sel ? '3px solid var(--text)' : '1px solid var(--line)'}; box-sizing:border-box;`, onclick: () => { chosenColor = c.value; paintSw(); } }));
+  // タグ（帯の色はタグで決まる。複数可・先頭のタグの色）
+  let chosenTags = normalizeTodoTagIds(st.tags);
+  let newColor = TODO_TAG_COLORS[0].value;
+  const chipsWrap = h('div', { class: 'tagchips' });
+  const newName = h('input', { type: 'text', maxlength: '30', placeholder: '新しいタグ名' });
+  const newColors = h('div', { class: 'tagcolors' });
+  const manage = h('div', { class: 'tagmanage', style: 'display:none' });
+  const swatch = (color, sel, onPick) => h('button', { type: 'button', class: 'tagsw' + (sel ? ' sel' : ''), style: `background:${color}`, 'aria-label': '色: ' + ((TODO_TAG_COLORS.find(c => c.value === color) || {}).name || ''), onclick: onPick });
+  const paintNewColors = () => { newColors.innerHTML = ''; TODO_TAG_COLORS.forEach(c => newColors.append(swatch(c.value, newColor === c.value, () => { newColor = c.value; paintNewColors(); }))); };
+  const paintChips = () => {
+    chosenTags = chosenTags.filter(id => todoTags[id]);
+    chipsWrap.innerHTML = '';
+    const tags = sortedTodoTags();
+    if (!tags.length) { chipsWrap.append(h('span', { style: 'font-size:12px; color:var(--sub)' }, 'タグはまだありません。下で作れます')); return; }
+    tags.forEach(tag => {
+      const i = chosenTags.indexOf(tag.id);
+      chipsWrap.append(tagPill(tag, { active: i >= 0, label: (i >= 0 && chosenTags.length > 1) ? `${i + 1}. ${tag.name}` : tag.name, onclick: () => { if (i >= 0) chosenTags.splice(i, 1); else chosenTags.push(tag.id); paintChips(); } }));
     });
   };
-  paintSw();
-  rows.color = h('div', null, h('label', { class: 't' }, '帯の色'), swWrap);
+  const paintManage = () => {
+    manage.innerHTML = '';
+    const tags = sortedTodoTags();
+    if (!tags.length) { manage.append('タグはまだありません'); return; }
+    tags.forEach(tag => {
+      const nm = h('input', { type: 'text', maxlength: '30', value: tag.name });
+      nm.addEventListener('change', () => {
+        const v = nm.value.trim();
+        if (!v || Object.values(todoTags).some(t => t.id !== tag.id && t.name === v)) { if (v) toast('同じ名前のタグがあります'); nm.value = tag.name; return; }
+        saveTag({ ...todoTags[tag.id], name: v }); paintChips();
+      });
+      const cols = h('div', { class: 'tagcolors' });
+      TODO_TAG_COLORS.forEach(c => cols.append(swatch(c.value, tag.color === c.value, () => { saveTag({ ...todoTags[tag.id], color: c.value }); paintChips(); paintManage(); })));
+      const del = h('button', { type: 'button', class: 'btn small danger', onclick: () => {
+        if (!confirm(`タグ「${tag.name}」を削除しますか？（TODO自体は消えません）`)) return;
+        removeTag(tag.id); paintChips(); paintManage();
+      } }, '削除');
+      manage.append(h('div', { class: 'tagmrow' }, h('div', { style: 'display:flex; gap:6px; align-items:center' }, nm, del), cols));
+    });
+  };
+  const addTag = () => {
+    const tag = findOrCreateTag(newName.value, newColor);
+    if (!tag) { newName.focus(); return; }
+    if (!chosenTags.includes(tag.id)) chosenTags.push(tag.id);
+    newName.value = ''; paintChips(); if (manage.style.display !== 'none') paintManage();
+  };
+  newName.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addTag(); } });
+  paintNewColors(); paintChips();
+  rows.color = h('div', null,
+    h('div', { style: 'display:flex; justify-content:space-between; align-items:center' }, h('label', { class: 't' }, 'タグ（複数可・帯は先頭のタグの色）'),
+      h('button', { type: 'button', class: 'btn small', onclick: () => { const open = manage.style.display === 'none'; manage.style.display = open ? '' : 'none'; if (open) paintManage(); } }, 'タグの編集')),
+    chipsWrap,
+    h('div', { style: 'display:flex; gap:6px; margin-top:6px' }, newName, h('button', { type: 'button', class: 'btn', onclick: addTag }, '追加')),
+    newColors, manage);
   el.append(rows.dt, rows.color, rows.type, rows.interval, rows.week, rows.month, rows.holiday, rows.one, rows.custom, rows.end, msg);
   refresh();
   // 保存形式はPC版と同じ。結果: { recurrence, periodStart, periodEnd, scheduledAt } / 入力エラーなら null（メッセージを表示）
@@ -1194,7 +1322,7 @@ function buildScheduleEditor(st, fallbackAnchor) {
         recurrence.endCount = endType.value === 'count' && endCount.value ? parseInt(endCount.value, 10) : null;
       }
     }
-    return { recurrence, periodStart, periodEnd, scheduledAt: chosen, color: chosenColor };
+    return { recurrence, periodStart, periodEnd, scheduledAt: chosen, tags: chosenTags.slice() };
   }
   return { el, read };
 }
@@ -1204,7 +1332,7 @@ function scheduleSummary(p) {
   if (p.periodStart && p.periodEnd && !p.recurrence) parts.push(`${formatMonthDayLabel(p.periodStart)}〜${formatMonthDayLabel(p.periodEnd)}`);
   else if (p.scheduledAt) parts.push(formatMonthDayTimeLabel(p.scheduledAt));
   if (p.recurrence) parts.push('繰り返し: ' + summarizeRecurrence(p.recurrence));
-  if (normalizeTodoBarColor(p.color)) parts.push('帯の色: ' + TODO_BAR_COLORS.find(c => c.value === p.color).name);
+  { const tg = normalizeTodoTagIds(p.tags).map(id => todoTags[id]).filter(Boolean); if (tg.length) parts.push('タグ: ' + tg.map(t => t.name).join('・')); }
   return parts.join(' ／ ');
 }
 
@@ -1218,7 +1346,7 @@ function renderQuickAdd() {
   const go = () => {
     const text = input.value.trim(); if (!text) return;
     const p = pendingAdd || {};
-    addTodoItem(text, p.scheduledAt || null, false, p.recurrence ? p : (p.periodStart ? p : null), p.color);
+    addTodoItem(text, p.scheduledAt || null, false, p.recurrence ? p : (p.periodStart ? p : null), p.tags);
     quickText = ''; pendingAdd = null; renderQuickAdd();
   };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
@@ -1229,7 +1357,7 @@ function renderQuickAdd() {
       sh.append(sheetHead('日付・期間・繰り返し'), ed.el,
         h('div', { style: 'display:flex; gap:8px; justify-content:flex-end; margin-top:12px;' },
           pendingAdd ? h('button', { class: 'btn', onclick: () => { pendingAdd = null; closeSheet(); renderQuickAdd(); } }, '設定を消す') : null,
-          h('button', { class: 'btn primary', onclick: () => { const r = ed.read(); if (!r) return; pendingAdd = (r.recurrence || r.periodStart || r.scheduledAt || r.color) ? r : null; closeSheet(); renderQuickAdd(); } }, '設定する')));
+          h('button', { class: 'btn primary', onclick: () => { const r = ed.read(); if (!r) return; pendingAdd = (r.recurrence || r.periodStart || r.scheduledAt || (r.tags && r.tags.length)) ? r : null; closeSheet(); renderQuickAdd(); } }, '設定する')));
     });
   } }, icon('calendar', 20));
   box.append(h('div', { class: 'row' }, input, opt, h('button', { class: 'btn primary', onclick: go }, '追加')));
@@ -1237,7 +1365,7 @@ function renderQuickAdd() {
 }
 
 // ======== TODO・メモの操作 ========
-function addTodoItem(text, scheduledAt, fromMonthDay, sched, color) {
+function addTodoItem(text, scheduledAt, fromMonthDay, sched, tags) {
   const maxOrder = Object.values(S.todos).reduce((mx, t) => Math.max(mx, t.sortOrder || 0), 0);
   let rec = null, ps = null, pe = null, at = scheduledAt || null, nominal = null;
   if (sched) {
@@ -1249,7 +1377,7 @@ function addTodoItem(text, scheduledAt, fromMonthDay, sched, color) {
   }
   const t = { id: generateId(), text: text.slice(0, 200), done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt: at, recurrence: rec, periodStart: ps, periodEnd: pe };
   if (nominal) t.recurrenceNominalAt = nominal;
-  Object.assign(t, todoColorField(color));
+  Object.assign(t, todoTagsField(tags));
   if (fromMonthDay && at) t.showFromMonthStart = true; // PCの月カレンダーから追加したときと同じ扱い
   saveTodo(t);
 }
@@ -1290,7 +1418,7 @@ function editTodo(t, backBuilder) {
   const fromList = !backBuilder;
   openSheet(sh => {
     const txt = h('input', { type: 'text', value: t.text, maxlength: '200' });
-    const ed = buildScheduleEditor({ recurrence: t.recurrence, periodStart: t.periodStart, periodEnd: t.periodEnd, scheduledAt: t.scheduledAt, color: t.color }, t.scheduledAt || Date.now());
+    const ed = buildScheduleEditor({ recurrence: t.recurrence, periodStart: t.periodStart, periodEnd: t.periodEnd, scheduledAt: t.scheduledAt, tags: t.tags }, t.scheduledAt || Date.now());
     const msg = h('div', { class: 'msg' });
     sh.append(h('h2', null, h('span', null, 'TODOを編集')),
       h('label', { class: 'f' }, '内容', txt), h('div', { style: 'height:6px' }), ed.el, msg,
@@ -1301,7 +1429,7 @@ function editTodo(t, backBuilder) {
           const r = ed.read(); if (!r) return;
           t.text = text.slice(0, 200);
           const prevAt = t.scheduledAt;
-          if (normalizeTodoBarColor(r.color)) t.color = r.color; else delete t.color;
+          { const tg = normalizeTodoTagIds(r.tags); if (tg.length) { t.tags = tg; delete t.color; } else delete t.tags; } // タグ（付けたら以前の帯の色は外す）
           t.recurrence = r.recurrence; t.periodStart = r.periodStart; t.periodEnd = r.periodEnd;
           t.scheduledAt = (r.periodStart && r.periodEnd) ? null : r.scheduledAt; // PC版と同じ: 期間があるときは単日の予定日は持たない
           if (!t.scheduledAt || t.scheduledAt !== prevAt) delete t.recurrenceNominalAt;
@@ -1615,6 +1743,7 @@ function collectLocal() {
   Object.values(S.todos).forEach(x => map.set('todo:' + x.id, { u: itemTime(x), data: x }));
   calendarNotes.forEach(x => map.set('note:' + x.id, { u: itemTime(x), data: x }));
   Object.keys(holidayOverrides).forEach(k => map.set('holiday:' + k, { u: typeof holidayOverrides[k].updatedAt === 'number' ? holidayOverrides[k].updatedAt : 1, data: holidayOverrides[k] }));
+  Object.keys(todoTags).forEach(k => map.set('tag:' + k, { u: typeof todoTags[k].updatedAt === 'number' ? todoTags[k].updatedAt : 1, data: todoTags[k] }));
   return map;
 }
 function setStatus(kind, message) {
@@ -1684,6 +1813,7 @@ async function applyRemote(items) {
           if (kind === 'todo') delete S.todos[id]; else if (kind === 'entry') delete S.entries[id];
           else if (kind === 'note') calendarNotes = calendarNotes.filter(n => n.id !== id);
           else if (kind === 'holiday') { const nx = { ...holidayOverrides }; delete nx[id]; holidayOverrides = nx; }
+          else if (kind === 'tag') { const nx = { ...todoTags }; delete nx[id]; todoTags = nx; }
           applied++;
         }
         S.tomb[r.k] = r.u; S.sync.pushed[r.k] = r.u; continue;
@@ -1701,6 +1831,9 @@ async function applyRemote(items) {
       } else if (kind === 'holiday') {
         const hv = sanitizeHolidayOverrides({ [id]: data })[id]; if (!hv) continue; hv.updatedAt = r.u;
         holidayOverrides = { ...holidayOverrides, [id]: hv };
+      } else if (kind === 'tag') {
+        const tg = sanitizeTodoTags({ [id]: data })[id]; if (!tg) continue; tg.updatedAt = r.u;
+        todoTags = { ...todoTags, [id]: tg };
       } else continue;
       delete S.tomb[r.k]; S.sync.pushed[r.k] = r.u; applied++;
     } catch (e) { /* 復号できない項目は読み飛ばす */ }

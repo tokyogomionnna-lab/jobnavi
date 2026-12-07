@@ -1391,6 +1391,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     /* ★追加: 月カレンダーの検索（絞り込みボタン・結果一覧） */
     .calendar-search-kind { border: 1px solid #ccc; background: #fff; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; color: #666; }
     .calendar-search-kind.active { background: #2f6df6; border-color: #2f6df6; color: #fff; }
+
+    /* ★追加(v1.26.0): TODOのタグ（色の見本＋名前） */
+    .todo-tag-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 12px; border: 1px solid rgba(0,0,0,0.25); color: #1a1a1a !important; font-size: 12px; line-height: 1.5; cursor: default; white-space: nowrap; box-sizing: border-box; }
+    button.todo-tag-pill { cursor: pointer; font-family: inherit; }
+    button.todo-tag-pill:hover { filter: brightness(0.95); }
+    .todo-tag-pill.active { border: 2px solid #222; font-weight: bold; box-shadow: 0 0 0 1px #fff inset; }
+    .todo-tag-pill.small { padding: 0 6px; font-size: 10px; border-radius: 8px; margin-left: 4px; }
+    #btn-calendar-month-search-clear:hover { background: #888 !important; }
     .cal-search-results { position: absolute; inset: 0; overflow: auto; background: #fff; font-size: 12px; z-index: 2; }
     .cal-search-summary { padding: 4px 8px; color: #555; }
     .cal-search-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 6px; }
@@ -2039,7 +2047,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
     <!-- ★追加: 仕事の実施状況カレンダー・TODOリスト -->
     <div id="calendar-modal-overlay" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 8600; align-items: center; justify-content: center;">
-        <div id="calendar-modal" style="background: white; border-radius: 4px; width: min(1450px, 96vw); height: 90vh; display: flex; flex-direction: column; box-shadow: 0 8px 30px rgba(0,0,0,0.3); overflow: hidden; position: relative;">
+        <div id="calendar-modal" style="background: white; border-radius: 4px; width: min(1450px, 96vw); height: 97vh; display: flex; flex-direction: column; box-shadow: 0 8px 30px rgba(0,0,0,0.3); overflow: hidden; position: relative;">
             <div style="display: flex; flex: 1; min-height: 0; padding-top: 16px;">
                 <!-- カレンダー領域（左） -->
                 <div style="flex: 2; min-width: 0; display: flex; flex-direction: column; padding: 0 20px 16px; border-right: 1px solid #eee;">
@@ -2080,12 +2088,16 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         </div>
                         <!-- ★追加: 月カレンダーの検索（仕事の完了記録・TODOを全期間から探す） -->
                         <div id="calendar-month-search-row" style="display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-shrink: 0; flex-wrap: wrap;">
-                            <input type="text" id="calendar-month-search" placeholder="🔍 仕事・TODOを検索（全期間／スペースで複数指定）" autocomplete="off" style="flex: 1; min-width: 180px; padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px;">
+                            <div style="position: relative; flex: 1; min-width: 180px; display: flex;">
+                                <input type="text" id="calendar-month-search" placeholder="🔍 仕事・TODOを検索（全期間／スペースで複数指定）" autocomplete="off" style="flex: 1; min-width: 0; padding: 4px 26px 4px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px;">
+                                <button type="button" id="btn-calendar-month-search-clear" title="検索をクリア" aria-label="検索をクリア" style="display: none; position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; padding: 0; border: none; border-radius: 50%; background: #bbb; color: #fff; font-size: 13px; line-height: 20px; cursor: pointer;">✕</button>
+                            </div>
                             <button type="button" class="calendar-search-kind active" data-kind="all">すべて</button>
                             <button type="button" class="calendar-search-kind" data-kind="job">仕事</button>
                             <button type="button" class="calendar-search-kind" data-kind="todo">TODO</button>
-                            <button type="button" id="btn-calendar-month-search-clear" class="calendar-search-kind" title="検索を解除" style="display: none;">× 解除</button>
                         </div>
+                        <!-- ★追加: タグボタン（色の見本＋タグ名）。押すと、そのタグのTODOを一覧表示する -->
+                        <div id="calendar-month-tag-bar" style="display: none; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; flex-shrink: 0; max-height: 64px; overflow: auto;"></div>
                         <div id="calendar-month-frame" style="position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; border: 3px solid transparent; border-radius: 8px; transition: border-color .15s;">
                             <div id="calendar-month-grid-wrap" style="flex: 1; min-height: 0; overflow: auto;">
                                 <div id="calendar-month-grid" style="font-size: 12px; width: 100%;"></div>
@@ -2227,8 +2239,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.25.1';
-    const APP_RELEASE_DATE = '2026-12-04';
+    const APP_VERSION = '1.26.0';
+    const APP_RELEASE_DATE = '2026-12-07';
     let db;
 
     const QUALITY_SETTINGS = {
@@ -3177,7 +3189,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
         yield `{"version":7,"type":"all","categories":${JSON.stringify(categories)},"jobs":${JSON.stringify(jobs)},` +
               `"calendarEntries":${JSON.stringify(calendarEntries)},"calendarTodos":${JSON.stringify(calendarTodos)},` +
-              `"holidayOverrides":${JSON.stringify(holidayOverrides)},"calendarNotes":${JSON.stringify(calendarNotes)},` + // ★追加: 祝日の修正・メモもバックアップに含める
+              `"holidayOverrides":${JSON.stringify(holidayOverrides)},"calendarNotes":${JSON.stringify(calendarNotes)},"todoTags":${JSON.stringify(todoTags)},` + // ★追加: タグ // ★追加: 祝日の修正・メモもバックアップに含める
               `"archiveCategories":${JSON.stringify(archiveCategories)},"steps":[`;
 
         // 手順: 1件ずつ画像をBase64化して書き出す(同時に全件を展開しない)
@@ -3935,6 +3947,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         (await dbOp('calendarTodos', 'readonly', s => s.getAll())).forEach(x => map.set('todo:' + x.id, { u: syncItemTime(x), data: x }));
         calendarNotes.forEach(x => map.set('note:' + x.id, { u: syncItemTime(x), data: x }));
         Object.keys(holidayOverrides).forEach(k => map.set('holiday:' + k, { u: typeof holidayOverrides[k].updatedAt === 'number' ? holidayOverrides[k].updatedAt : 1, data: holidayOverrides[k] }));
+        Object.keys(todoTags).forEach(k => map.set('tag:' + k, { u: typeof todoTags[k].updatedAt === 'number' ? todoTags[k].updatedAt : 1, data: todoTags[k] })); // ★追加: タグ
         return map;
     }
 
@@ -4047,7 +4060,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     async function syncApplyRemote(items) {
         if (!items.length) return 0;
         const local = await syncCollectLocal();
-        let applied = 0, notesChanged = false, holidaysChanged = false;
+        let applied = 0, notesChanged = false, holidaysChanged = false, tagsChanged = false;
         const forcedTomb = []; // [key, time]
         for (const r of items) {
             if (!r || typeof r.k !== 'string' || typeof r.u !== 'number') continue;
@@ -4064,6 +4077,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         else if (kind === 'entry') await dbOp('calendarEntries', 'readwrite', s => s.delete(id));
                         else if (kind === 'note') { calendarNotes = calendarNotes.filter(n => n.id !== id); notesChanged = true; }
                         else if (kind === 'holiday') { const next = { ...holidayOverrides }; delete next[id]; holidayOverrides = next; holidaysChanged = true; }
+                        else if (kind === 'tag') { const next = { ...todoTags }; delete next[id]; todoTags = next; tagsChanged = true; }
                         applied++;
                     }
                     forcedTomb.push([r.k, r.u]);
@@ -4092,6 +4106,12 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     h.updatedAt = r.u;
                     holidayOverrides = { ...holidayOverrides, [id]: h };
                     holidaysChanged = true;
+                } else if (kind === 'tag') { // ★追加: タグ
+                    const tg = sanitizeTodoTags({ [id]: data })[id];
+                    if (!tg) continue;
+                    tg.updatedAt = r.u;
+                    todoTags = { ...todoTags, [id]: tg };
+                    tagsChanged = true;
                 } else continue;
                 syncState.pushed[r.k] = r.u;
                 applied++;
@@ -4099,6 +4119,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         }
         if (notesChanged) { syncSuppressStamp = true; let p; try { p = saveCalendarNotes(); } finally { syncSuppressStamp = false; } await p; }
         if (holidaysChanged) { syncSuppressStamp = true; let p; try { p = saveHolidayOverrides(); } finally { syncSuppressStamp = false; } await p; }
+        if (tagsChanged) { syncSuppressStamp = true; let p; try { p = saveTodoTags(); } finally { syncSuppressStamp = false; } await p; }
         for (const [k, t] of forcedTomb) await syncQueueTombstoneChange([k], [], t);
         if (applied > 0) { try { refreshCalendarViews(); } catch (e) { /* 無視 */ } }
         return applied;
@@ -11007,7 +11028,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         };
         if (typeof todo.sourceRef === 'string') result.sourceRef = todo.sourceRef;
         if (typeof todo.recurrenceNominalAt === 'number') result.recurrenceNominalAt = todo.recurrenceNominalAt; // ★追加: 休日の補正前の本来の日付
-        { const bc = normalizeTodoBarColor(todo.color); if (bc) result.color = bc; } // ★追加: 帯の色
+        { const bc = normalizeTodoBarColor(todo.color); if (bc) result.color = bc; } // ★追加: 帯の色（以前の版で付けたもの）
+        { const tg = normalizeTodoTagIds(todo.tags); if (tg.length) result.tags = tg; } // ★追加: タグ
         if (todo.showFromMonthStart === true) result.showFromMonthStart = true; // ★追加: 月カレンダーから追加した印(その月になるまで予定に入る)
         return result;
     }
@@ -12539,6 +12561,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 importedNotes.forEach(n => noteMap.set(n.id, n));
                                 calendarNotes = [...noteMap.values()];
                                 await saveCalendarNotes();
+                            }
+                            // ★追加: タグを取り込む（IDが一致するものは上書き、無ければ追加）
+                            const importedTags = sanitizeTodoTags(backupData.todoTags);
+                            if (Object.keys(importedTags).length > 0) {
+                                Object.values(importedTags).forEach(t => { delete t.updatedAt; });
+                                todoTags = { ...todoTags, ...importedTags };
+                                await saveTodoTags();
                             }
                             // ★追加: 祝日の修正を、今の修正に追加する（同じ日付はバックアップの内容を優先）。取り込んだTODOを含め、日付を正しく直す
                             if (hasImportedHolidayData) {
@@ -16911,7 +16940,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         }
     }
     function ensureCalendarSettingsLoaded() {
-        if (!calendarSettingsLoadPromise) calendarSettingsLoadPromise = Promise.all([loadHolidayOverrides(), loadCalendarNotes(), loadCalendarTrash(), loadCalendarTodoDateMode()]).then(() => { updateTrashButtons(); });
+        if (!calendarSettingsLoadPromise) calendarSettingsLoadPromise = Promise.all([loadHolidayOverrides(), loadCalendarNotes(), loadCalendarTrash(), loadCalendarTodoDateMode(), loadTodoTags()]).then(() => { updateTrashButtons(); });
         return calendarSettingsLoadPromise;
     }
 
@@ -17274,7 +17303,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 completedAt: null,
                 scheduledAt: null,
                 recurrence: nextRecurrence,
-                ...todoColorField(todo.color)
+                ...todoColorField(todo.color),
+                ...todoTagsField(todo.tags)
             };
             if (isMonthlyPeriod) {
                 const d = new Date(nextMs);
@@ -17344,8 +17374,100 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         { value: '#dcc09a', name: '茶' }
     ];
     function normalizeTodoBarColor(c) { return TODO_BAR_COLORS.some(x => x.value === c) ? c : null; } // 既定色・不正値はnull(=既定)
-    function todoBarColorOf(todo) { return (todo && normalizeTodoBarColor(todo.color)) || TODO_DEFAULT_BAR_COLOR; }
+    function todoBarColorOf(todo) { // ★変更: 先頭のタグの色。タグが無ければ、以前の「帯の色」、それも無ければ標準(青)
+        const tg = todoTagsOf(todo)[0];
+        if (tg) return tg.color;
+        return (todo && normalizeTodoBarColor(todo.color)) || TODO_DEFAULT_BAR_COLOR;
+    }
     function todoColorField(color) { const c = normalizeTodoBarColor(color); return c ? { color: c } : {}; } // 保存用(既定なら持たない)
+
+    // ★追加(v1.26.0): TODOのタグ。タグ一覧 { id: { id, name, color, updatedAt } } を設定(appSettings 'todoTags')に持ち、
+    // TODOには todo.tags = [タグID, ...] を付ける（複数可）。月カレンダーの帯・チップは、先頭のタグの色になる。
+    // タグ一覧もスマホ版と同期し(tag:ID)、バックアップにも含める。タグの色は決まった色から選ぶ
+    const TODO_TAG_COLORS = TODO_BAR_COLORS.concat([
+        { value: '#c8e38a', name: '黄緑' },
+        { value: '#ff9e8a', name: '朱' },
+        { value: '#9fb4f5', name: '藍' },
+        { value: '#cfc47a', name: 'オリーブ' },
+        { value: '#e6b3e0', name: '薄紫' }
+    ]);
+    let todoTags = {};
+    function normalizeTodoTagColor(c) { return TODO_TAG_COLORS.some(x => x.value === c) ? c : TODO_TAG_COLORS[0].value; }
+    function sanitizeTodoTags(obj) {
+        const out = {};
+        if (!obj || typeof obj !== 'object') return out;
+        Object.keys(obj).forEach(k => {
+            const v = obj[k];
+            if (typeof k !== 'string' || !k || k.length > 64 || !v || typeof v !== 'object') return;
+            const name = typeof v.name === 'string' ? v.name.trim().slice(0, 30) : '';
+            if (!name) return;
+            out[k] = { id: k, name, color: normalizeTodoTagColor(v.color) };
+            if (typeof v.sortOrder === 'number') out[k].sortOrder = v.sortOrder;
+            if (typeof v.updatedAt === 'number') out[k].updatedAt = v.updatedAt;
+        });
+        return out;
+    }
+    function normalizeTodoTagIds(arr) {
+        if (!Array.isArray(arr)) return [];
+        const seen = new Set();
+        return arr.filter(x => typeof x === 'string' && x && x.length <= 64 && !seen.has(x) && seen.add(x)).slice(0, 20);
+    }
+    function todoTagsField(tags) { const t = normalizeTodoTagIds(tags); return t.length ? { tags: t } : {}; } // 保存用(無ければ持たない)
+    function todoTagsOf(todo) { return normalizeTodoTagIds(todo && todo.tags).map(id => todoTags[id]).filter(Boolean); }
+    function sortedTodoTags() { return Object.values(todoTags).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || a.name.localeCompare(b.name, 'ja')); }
+    async function loadTodoTags() {
+        try {
+            const rec = await dbOp('appSettings', 'readonly', st => st.get('todoTags'));
+            todoTags = sanitizeTodoTags(rec && rec.value);
+        } catch (e) { todoTags = {}; }
+        syncTagSnap = new Map(Object.keys(todoTags).map(k => [k, syncTagKey(todoTags[k])]));
+    }
+    // 同期の準備（祝日の修正と同じく、保存の直前に前回との差を調べ、変更時刻・削除の印を付ける）
+    let syncTagSnap = new Map();
+    function syncTagKey(v) { return JSON.stringify({ name: v.name, color: v.color, sortOrder: v.sortOrder || 0 }); }
+    function syncStampTags() {
+        const now = Date.now();
+        const adds = [], clears = [];
+        const next = new Map();
+        Object.keys(todoTags).forEach(k => {
+            const v = todoTags[k];
+            const key = syncTagKey(v);
+            if (syncTagSnap.get(k) !== key && !syncSuppressStamp) v.updatedAt = now;
+            if (!syncTagSnap.has(k)) clears.push('tag:' + k);
+            next.set(k, key);
+        });
+        syncTagSnap.forEach((key, k) => { if (!next.has(k)) adds.push('tag:' + k); });
+        syncTagSnap = next;
+        syncQueueTombstoneChange(adds, clears);
+    }
+    async function saveTodoTags() {
+        syncStampTags();
+        await dbOp('appSettings', 'readwrite', st => st.put({ key: 'todoTags', value: todoTags }));
+        scheduleSyncSoon();
+        if (getAutoBackupHandle()) scheduleAutoBackup(false);
+    }
+    // 名前が同じタグがあればそれを返し、無ければ作る
+    async function findOrCreateTodoTag(name, color) {
+        const nm = String(name || '').trim().slice(0, 30);
+        if (!nm) return null;
+        const hit = Object.values(todoTags).find(t => t.name === nm);
+        if (hit) return hit;
+        const maxOrder = Math.max(0, ...Object.values(todoTags).map(t => t.sortOrder || 0));
+        const tag = { id: generateId(), name: nm, color: normalizeTodoTagColor(color), sortOrder: maxOrder + 1 };
+        todoTags = { ...todoTags, [tag.id]: tag };
+        await saveTodoTags();
+        return tag;
+    }
+    // タグの見た目（色の見本＋名前）
+    function buildTodoTagPill(tag, opts = {}) {
+        const el = document.createElement(opts.button ? 'button' : 'span');
+        if (opts.button) el.type = 'button';
+        el.className = 'todo-tag-pill' + (opts.active ? ' active' : '');
+        el.style.background = tag.color;
+        el.textContent = tag.name;
+        return el;
+    }
+
 
     function ensureRecurrenceModal() {
         let popup = document.getElementById('recurrence-popup');
@@ -17367,8 +17489,17 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             </div>
 
             <div id="recurrence-color-row" style="display:none; margin-bottom:12px;">
-                <label style="display:block; font-weight:bold; margin-bottom:4px;">帯の色</label>
-                <div id="recurrence-color-swatches" style="display:flex; gap:6px; align-items:center;"></div>
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
+                    <label style="font-weight:bold;">タグ <span style="font-weight:normal; font-size:11px; color:#888;">（複数可。帯は先頭のタグの色）</span></label>
+                    <button type="button" id="recurrence-tag-manage-toggle" style="white-space:nowrap; flex-shrink:0; background:none; border:1px solid #ccc; border-radius:4px; cursor:pointer; padding:1px 8px; font-size:11px;">タグの編集</button>
+                </div>
+                <div id="recurrence-tag-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;"></div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <input type="text" id="recurrence-tag-new" maxlength="30" placeholder="新しいタグ名" style="flex:1; min-width:110px; padding:4px 6px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
+                    <div id="recurrence-tag-new-colors" style="display:flex; gap:3px; flex-wrap:wrap;"></div>
+                    <button type="button" id="recurrence-tag-add" class="popup-btn" style="padding:3px 10px; font-size:12px;">追加</button>
+                </div>
+                <div id="recurrence-tag-manage" style="display:none; margin-top:8px; padding:8px; border:1px solid #ddd; border-radius:6px; max-height:220px; overflow:auto;"></div>
             </div>
 
             <label style="display:block; font-weight:bold; margin-bottom:4px;">繰り返しタイプ</label>
@@ -17654,25 +17785,105 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             }
             const cb = recurrenceModalOnSave;
             closeRecurrenceModal();
-            if (cb) cb({ recurrence, periodStart, periodEnd, scheduledAt: chosenScheduledAt, color: chosenBarColor });
+            if (cb) cb({ recurrence, periodStart, periodEnd, scheduledAt: chosenScheduledAt, tags: chosenTagIds.slice() });
         });
 
         // 開いた時に外から状態を差し込めるよう、公開関数をpopupに紐づけておく
         // state: { recurrence, periodStart, periodEnd }
-        let chosenBarColor = null;
-        const colorSwatchesEl = popup.querySelector('#recurrence-color-swatches');
-        const renderColorSwatches = () => {
-            colorSwatchesEl.innerHTML = '';
-            [{ value: null, name: '標準(青)', css: TODO_DEFAULT_BAR_COLOR }].concat(TODO_BAR_COLORS.map(c => ({ value: c.value, name: c.name, css: c.value }))).forEach(c => {
-                const b = document.createElement('button');
-                b.type = 'button';
-                b.title = c.name;
-                const sel = chosenBarColor === c.value;
-                b.style.cssText = `width:26px; height:26px; border-radius:6px; cursor:pointer; padding:0; background:${c.css}; border:${sel ? '3px solid #222' : '1px solid #999'}; box-sizing:border-box;`;
-                b.addEventListener('click', () => { chosenBarColor = c.value; renderColorSwatches(); });
-                colorSwatchesEl.appendChild(b);
+        // ★変更(v1.26.0): 「帯の色」をタグに置き換え。タグを選ぶ（押すたびに付ける／外す）・新しく作る・名前や色を編集する
+        let chosenTagIds = [];
+        let newTagColor = TODO_TAG_COLORS[0].value;
+        const tagChipsEl = popup.querySelector('#recurrence-tag-chips');
+        const tagNewInput = popup.querySelector('#recurrence-tag-new');
+        const tagNewColorsEl = popup.querySelector('#recurrence-tag-new-colors');
+        const tagManageEl = popup.querySelector('#recurrence-tag-manage');
+        const makeSwatch = (color, selected, onPick, size = 18) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.title = (TODO_TAG_COLORS.find(c => c.value === color) || {}).name || '';
+            b.style.cssText = `width:${size}px; height:${size}px; border-radius:4px; cursor:pointer; padding:0; background:${color}; border:${selected ? '2px solid #222' : '1px solid #999'}; box-sizing:border-box; flex-shrink:0;`;
+            b.addEventListener('click', onPick);
+            return b;
+        };
+        const renderTagNewColors = () => {
+            tagNewColorsEl.innerHTML = '';
+            TODO_TAG_COLORS.forEach(c => tagNewColorsEl.appendChild(makeSwatch(c.value, newTagColor === c.value, () => { newTagColor = c.value; renderTagNewColors(); tagNewInput.focus(); }))); // 色を選んだあとも、Enterで追加できるように入力欄へ戻す
+        };
+        const renderTagChips = () => {
+            chosenTagIds = chosenTagIds.filter(id => todoTags[id]);
+            tagChipsEl.innerHTML = '';
+            const tags = sortedTodoTags();
+            if (tags.length === 0) {
+                const none = document.createElement('span');
+                none.style.cssText = 'font-size:11px; color:#888;';
+                none.textContent = 'タグはまだありません。下で作れます';
+                tagChipsEl.appendChild(none);
+                return;
+            }
+            tags.forEach(tag => {
+                const idx = chosenTagIds.indexOf(tag.id);
+                const pill = buildTodoTagPill(tag, { button: true, active: idx >= 0 });
+                if (idx >= 0 && chosenTagIds.length > 1) pill.textContent = `${idx + 1}. ${tag.name}`;
+                pill.title = idx >= 0 ? 'クリックで外す' : 'クリックで付ける';
+                pill.addEventListener('click', () => {
+                    if (idx >= 0) chosenTagIds.splice(idx, 1); else chosenTagIds.push(tag.id);
+                    renderTagChips();
+                });
+                tagChipsEl.appendChild(pill);
             });
         };
+        const renderTagManage = () => {
+            tagManageEl.innerHTML = '';
+            const tags = sortedTodoTags();
+            if (tags.length === 0) { tagManageEl.textContent = 'タグはまだありません'; return; }
+            tags.forEach(tag => {
+                const row = document.createElement('div');
+                row.style.cssText = 'display:flex; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;';
+                const nameIn = document.createElement('input');
+                nameIn.type = 'text'; nameIn.maxLength = 30; nameIn.value = tag.name;
+                nameIn.style.cssText = 'width:120px; padding:3px 5px; border:1px solid #ccc; border-radius:4px; font-size:12px;';
+                nameIn.addEventListener('change', async () => {
+                    const nm = nameIn.value.trim();
+                    if (!nm) { nameIn.value = tag.name; return; }
+                    if (Object.values(todoTags).some(t => t.id !== tag.id && t.name === nm)) { showToast('同じ名前のタグがあります'); nameIn.value = tag.name; return; }
+                    todoTags = { ...todoTags, [tag.id]: { ...todoTags[tag.id], name: nm } };
+                    await saveTodoTags(); renderTagChips(); refreshCalendarViews();
+                });
+                const colors = document.createElement('div');
+                colors.style.cssText = 'display:flex; gap:3px; flex-wrap:wrap;';
+                TODO_TAG_COLORS.forEach(c => colors.appendChild(makeSwatch(c.value, tag.color === c.value, async () => {
+                    todoTags = { ...todoTags, [tag.id]: { ...todoTags[tag.id], color: c.value } };
+                    await saveTodoTags(); renderTagChips(); renderTagManage(); refreshCalendarViews();
+                }, 16)));
+                const del = document.createElement('button');
+                del.type = 'button'; del.textContent = '削除';
+                del.style.cssText = 'background:none; border:1px solid #dc3545; color:#dc3545; border-radius:4px; cursor:pointer; padding:1px 8px; font-size:11px;';
+                del.addEventListener('click', async () => {
+                    if (!confirm(`タグ「${tag.name}」を削除しますか？\n（このタグが付いたTODOからは外れます。TODO自体は消えません）`)) return;
+                    const next = { ...todoTags }; delete next[tag.id]; todoTags = next;
+                    await saveTodoTags(); renderTagChips(); renderTagManage(); refreshCalendarViews();
+                });
+                row.appendChild(nameIn); row.appendChild(colors); row.appendChild(del);
+                tagManageEl.appendChild(row);
+            });
+        };
+        const addNewTag = async () => {
+            const nm = tagNewInput.value.trim();
+            if (!nm) { tagNewInput.focus(); return; }
+            const tag = await findOrCreateTodoTag(nm, newTagColor);
+            if (tag && !chosenTagIds.includes(tag.id)) chosenTagIds.push(tag.id);
+            tagNewInput.value = '';
+            renderTagChips();
+            if (tagManageEl.style.display !== 'none') renderTagManage();
+            refreshCalendarViews();
+        };
+        popup.querySelector('#recurrence-tag-add').addEventListener('click', addNewTag);
+        tagNewInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); addNewTag(); } });
+        popup.querySelector('#recurrence-tag-manage-toggle').addEventListener('click', () => {
+            const open = tagManageEl.style.display === 'none';
+            tagManageEl.style.display = open ? 'block' : 'none';
+            if (open) renderTagManage();
+        });
         popup._setState = (state, fallbackAnchorDate) => {
             const recurrence = (state && state.recurrence) || null;
             const t = recurrence ? recurrence.type : 'none';
@@ -17708,8 +17919,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             popup.querySelector('#recurrence-datetime-row').style.display = withDt ? 'block' : 'none';
             popup.querySelector('#recurrence-datetime').value = (withDt && state.scheduledAt) ? toDatetimeLocalValue(state.scheduledAt) : '';
             popup.querySelector('#recurrence-color-row').style.display = withDt ? 'block' : 'none';
-            chosenBarColor = normalizeTodoBarColor(state && state.color);
-            renderColorSwatches();
+            chosenTagIds = normalizeTodoTagIds(state && state.tags);
+            tagNewInput.value = '';
+            tagManageEl.style.display = 'none';
+            renderTagNewColors();
+            renderTagChips();
             popup.querySelector('h3').textContent = withDt ? '日付・期間・繰り返し' : '繰り返し設定';
             refreshVisibility();
         };
@@ -17720,6 +17934,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: ポップアップ外クリックで閉じる
     function recurrencePopupOutsideClickHandler(e) {
         const popup = document.getElementById('recurrence-popup');
+        if (e.target && e.target.isConnected === false) return; // ★追加: クリックで作り直したボタン（タグ・色）は、外側のクリックとみなさない
         if (popup && popup.style.display !== 'none' && !popup.contains(e.target)) {
             closeRecurrenceModal();
         }
@@ -18254,7 +18469,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const todoAddBtn = mkAddBtn();
         // 日付・期間・繰り返しのボタン（TODOの入力欄と同じ。日付は、この日が最初から入っている）
         const dayStartMs = new Date(year, month, day, 0, 0, 0, 0).getTime();
-        let dayPending = { recurrence: null, periodStart: null, periodEnd: null, scheduledAt: null, color: null };
+        let dayPending = { recurrence: null, periodStart: null, periodEnd: null, scheduledAt: null, tags: [] };
         const todoDateBtn = document.createElement('button');
         todoDateBtn.type = 'button';
         todoDateBtn.innerHTML = CALENDAR_BUTTON_ICON_SVG;
@@ -18262,8 +18477,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const updateTodoDateBtn = () => applyScheduleButtonStyle(todoDateBtn, dayPending, '日付・期間・繰り返しを設定（指定しないと、この日の予定になります）');
         updateTodoDateBtn();
         todoDateBtn.addEventListener('click', () => {
-            openRecurrenceModal({ recurrence: dayPending.recurrence, periodStart: dayPending.periodStart, periodEnd: dayPending.periodEnd, scheduledAt: dayPending.scheduledAt || dayStartMs, color: dayPending.color, withDatetime: true }, (r) => {
-                dayPending = { recurrence: r.recurrence, periodStart: r.periodStart, periodEnd: r.periodEnd, scheduledAt: r.scheduledAt, color: r.color };
+            openRecurrenceModal({ recurrence: dayPending.recurrence, periodStart: dayPending.periodStart, periodEnd: dayPending.periodEnd, scheduledAt: dayPending.scheduledAt || dayStartMs, tags: dayPending.tags, withDatetime: true }, (r) => {
+                dayPending = { recurrence: r.recurrence, periodStart: r.periodStart, periodEnd: r.periodEnd, scheduledAt: r.scheduledAt, tags: r.tags };
                 updateTodoDateBtn();
             }, todoDateBtn, dayPending.scheduledAt || dayStartMs);
         });
@@ -18277,7 +18492,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const initial = resolveInitialSchedule(dayPending.recurrence, hasPeriodForDay ? null : (dayPending.scheduledAt || dayStartMs), hasPeriodForDay);
                 const scheduledAt = initial.scheduledAt;
                 const recurrenceForDay = dayPending.recurrence ? { ...dayPending.recurrence, anchorDate: scheduledAt || dayPending.recurrence.anchorDate || Date.now() } : null;
-                await dbOp('calendarTodos', 'readwrite', st => st.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence: recurrenceForDay, periodStart: dayPending.periodStart, periodEnd: dayPending.periodEnd, ...(initial.nominalAt ? { recurrenceNominalAt: initial.nominalAt } : {}), ...((!recurrenceForDay && !hasPeriodForDay) ? { showFromMonthStart: true } : {}), ...todoColorField(dayPending.color) }));
+                await dbOp('calendarTodos', 'readwrite', st => st.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence: recurrenceForDay, periodStart: dayPending.periodStart, periodEnd: dayPending.periodEnd, ...(initial.nominalAt ? { recurrenceNominalAt: initial.nominalAt } : {}), ...((!recurrenceForDay && !hasPeriodForDay) ? { showFromMonthStart: true } : {}), ...todoTagsField(dayPending.tags) }));
                 if (typeof renderQuickTodoListPopup === 'function') renderQuickTodoListPopup(); // フローティング側の一覧も更新する
                 await refreshInPlace();
                 setTimeout(() => { const again = document.querySelector('.calendar-day-detail-popup input[data-day-add-todo]'); if (again) again.focus(); }, 0);
@@ -18948,6 +19163,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         if (!label || !grid) return;
         await ensureCalendarSettingsLoaded(); // ★追加: 祝日の修正・メモの読み込みが終わっていることを保証する
         applyCalendarTodoDateModeUI();
+        renderCalendarTagBar(); // ★追加: タグボタン（タグの名前・色が変わったときも、ここで作り直す）
+        if (calendarSearchTagId) runCalendarMonthSearch();
         // ★追加: モーダルや月カレンダー自体が非表示の間に描画すると、コンテナの高さが0として計算されてしまい、
         // （フローティング側の操作などをきっかけに）次に表示した時までレイアウトが崩れたまま残ってしまう不具合があった。
         // 非表示の間はここで描画自体をスキップし、実際に表示される時（openCalendarModal/タブ切り替え）に
@@ -19310,6 +19527,26 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: 月カレンダーの検索。仕事の完了記録とTODOを全期間から探し、新しい順の一覧で表示する。
     // 一覧の行をクリックすると、その月のカレンダーへ移り、その日の詳細を開く（保存データは変更しない）
     let calendarSearchKind = 'all'; // 'all' | 'job' | 'todo'
+    let calendarSearchTagId = null; // ★追加: 月カレンダーのタグボタンで選んだタグ（そのタグのTODOを一覧表示する）
+    // ★追加: 月カレンダーの、検索欄とカレンダーの間のタグボタン（色の見本＋タグ名）。押すとそのタグのTODOを一覧表示、もう一度押すと戻る
+    function renderCalendarTagBar() {
+        const bar = document.getElementById('calendar-month-tag-bar');
+        if (!bar) return;
+        if (calendarSearchTagId && !todoTags[calendarSearchTagId]) calendarSearchTagId = null;
+        const tags = sortedTodoTags();
+        bar.innerHTML = '';
+        bar.style.display = tags.length ? 'flex' : 'none';
+        tags.forEach(tag => {
+            const btn = buildTodoTagPill(tag, { button: true, active: calendarSearchTagId === tag.id });
+            btn.title = calendarSearchTagId === tag.id ? 'クリックで一覧を閉じる' : `「${tag.name}」のTODOを一覧表示`;
+            btn.addEventListener('click', () => {
+                calendarSearchTagId = calendarSearchTagId === tag.id ? null : tag.id;
+                renderCalendarTagBar();
+                runCalendarMonthSearch();
+            });
+            bar.appendChild(btn);
+        });
+    }
     let calendarSearchTimer = null;
     function normalizeCalendarSearchText(str) { // 全角/半角・大文字/小文字の違いを無視して比較する
         return String(str || '').normalize('NFKC').toLowerCase();
@@ -19318,6 +19555,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const d = new Date(ts);
         const input = document.getElementById('calendar-month-search');
         if (input) input.value = '';
+        calendarSearchTagId = null; // ★追加: タグの一覧表示も閉じる
+        renderCalendarTagBar();
         await runCalendarMonthSearch(); // 検索表示を解除して通常のカレンダーに戻す（先に戻さないと、描画時の高さが崩れる）
         calendarMonthViewDate = new Date(d.getFullYear(), d.getMonth(), 1);
         await renderCalendarMonthView();
@@ -19331,7 +19570,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const clearBtn = document.getElementById('btn-calendar-month-search-clear');
         if (!input || !panel) return;
         const raw = input.value.trim();
-        const active = raw !== '';
+        const tagId = (calendarSearchTagId && todoTags[calendarSearchTagId]) ? calendarSearchTagId : null; // ★追加: タグボタンで選んだタグ
+        const active = raw !== '' || !!tagId;
         panel.style.display = active ? 'block' : 'none';
         if (clearBtn) clearBtn.style.display = active ? '' : 'none';
         if (navRow) { navRow.style.opacity = active ? '0.35' : ''; navRow.style.pointerEvents = active ? 'none' : ''; } // 検索中は月送りを無効にする（表示の高さは変えない）
@@ -19343,10 +19583,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 dbOp('calendarEntries', 'readonly', s => s.getAll()),
                 dbOp('calendarTodos', 'readonly', s => s.getAll())
             ]);
-            if (input.value.trim() !== raw) return; // 読み込み中に入力が変わっていたら、古い結果は捨てる
+            if (input.value.trim() !== raw || calendarSearchTagId !== tagId) return; // 読み込み中に入力・タグが変わっていたら、古い結果は捨てる
 
             const rows = [];
-            if (calendarSearchKind !== 'todo') {
+            if (calendarSearchKind !== 'todo' && !tagId) { // ★変更: タグで絞っているときは、仕事は出さない
                 entries.forEach(en => {
                     if (!matches(en.name)) return;
                     Object.entries(en.completedTimestamps || {}).forEach(([key, ts]) => {
@@ -19359,13 +19599,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (calendarSearchKind !== 'job') {
                 todos.forEach(t => {
                     if (!matches(t.text)) return;
+                    if (tagId && !normalizeTodoTagIds(t.tags).includes(tagId)) return; // ★追加: タグで絞る（完了も含める）
                     const hasPeriod = typeof t.periodStart === 'number' && typeof t.periodEnd === 'number';
                     const ts = hasPeriod ? t.periodStart : getCalendarTodoDisplayTs(t); // 月カレンダー上で表示される日と同じ基準
                     if (typeof ts !== 'number') return;
                     const subs = [];
                     if (hasPeriod) subs.push(`期間 ${formatCalendarDate(t.periodStart)}〜${formatCalendarDate(t.periodEnd)}`);
                     if (t.done && typeof t.completedAt === 'number') subs.push(`完了 ${formatCalendarDate(t.completedAt)}`);
-                    rows.push({ kind: 'todo', ts, name: t.text || '', sub: subs.join(' / '), badge: t.done ? 'TODO 完了' : 'TODO 未完了', cls: t.done ? 'todo-done' : 'todo-open', bg: t.done ? '#a8c8ec' : '#f6d6a8' });
+                    rows.push({ kind: 'todo', ts, name: t.text || '', tags: todoTagsOf(t), sub: subs.join(' / '), badge: t.done ? 'TODO 完了' : 'TODO 未完了', cls: t.done ? 'todo-done' : 'todo-open', bg: t.done ? '#a8c8ec' : '#f6d6a8' });
                 });
             }
             rows.sort((a, b) => b.ts - a.ts);
@@ -19374,14 +19615,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (rows.length === 0) {
                 const empty = document.createElement('div');
                 empty.className = 'cal-search-empty';
-                empty.textContent = '該当するものはありません';
+                empty.textContent = tagId ? `タグ「${todoTags[tagId].name}」のTODOはありません` : '該当するものはありません';
                 panel.appendChild(empty);
                 return;
             }
             const jobCount = rows.filter(r => r.kind === 'job').length;
             const summary = document.createElement('div');
             summary.className = 'cal-search-summary';
-            summary.textContent = `${rows.length}件（仕事の完了 ${jobCount}件 / TODO ${rows.length - jobCount}件）` + (rows.length > 500 ? ' ※新しい順に500件まで表示' : '');
+            summary.textContent = (tagId ? `タグ「${todoTags[tagId].name}」${raw ? '＋検索' : ''}: ${rows.length}件（完了を含む）` : `${rows.length}件（仕事の完了 ${jobCount}件 / TODO ${rows.length - jobCount}件）`) + (rows.length > 500 ? ' ※新しい順に500件まで表示' : '');
             panel.appendChild(summary);
 
             // 仕事ごとの完了件数（同じ名前の仕事をまとめて数える）
@@ -19434,6 +19675,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 row.appendChild(date);
                 row.appendChild(badge);
                 row.appendChild(name);
+                (r.tags || []).forEach(tg => { const p = buildTodoTagPill(tg); p.classList.add('small'); row.appendChild(p); }); // ★追加: タグ
                 if (r.sub) {
                     const sub = document.createElement('span');
                     sub.className = 'cal-search-sub';
@@ -19545,9 +19787,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         dateIcon.title = scheduleParts.length > 0 ? scheduleParts.join(' ／ ') + '（クリックで変更）' : '日付・期間・繰り返しを設定（クリック）';
         dateIcon.style.cssText = `cursor:pointer; flex-shrink:0; display:flex; color:${scheduleParts.length > 0 ? '#0056b3' : '#bbb'};`;
         dateIcon.addEventListener('click', () => {
-            openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, color: todo.color, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt, color }) => {
+            openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, tags: todo.tags, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt, tags }) => {
                 try {
-                    if (normalizeTodoBarColor(color)) todo.color = color; else delete todo.color;
+                    { const tg = normalizeTodoTagIds(tags); if (tg.length) { todo.tags = tg; delete todo.color; } else delete todo.tags; } // ★変更: タグ（付けたら、以前の帯の色は外す）
                     todo.recurrence = recurrence;
                     todo.periodStart = periodStart;
                     todo.periodEnd = periodEnd;
@@ -19838,7 +20080,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         let pendingTodoRecurrence = null; // 追加フォームで設定中（まだ保存前）の繰り返し設定
         let pendingTodoPeriodStart = null; // 追加フォームで設定中（まだ保存前）の期間
         let pendingTodoPeriodEnd = null;
-        let pendingTodoColor = null;
+        let pendingTodoTags = [];
         function updateTodoRecurrenceButtonStyle() {
             if (!btnTodoSetRecurrence) return;
             applyScheduleButtonStyle(btnTodoSetRecurrence, {
@@ -19850,8 +20092,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         if (btnTodoSetRecurrence) {
             btnTodoSetRecurrence.addEventListener('click', () => {
                 const currentDt = todoDatetimeInput && todoDatetimeInput.value ? new Date(todoDatetimeInput.value).getTime() : null;
-                openRecurrenceModal({ recurrence: pendingTodoRecurrence, periodStart: pendingTodoPeriodStart, periodEnd: pendingTodoPeriodEnd, scheduledAt: currentDt, color: pendingTodoColor, withDatetime: true }, ({ recurrence, periodStart, periodEnd, scheduledAt, color }) => {
-                    pendingTodoColor = color || null;
+                openRecurrenceModal({ recurrence: pendingTodoRecurrence, periodStart: pendingTodoPeriodStart, periodEnd: pendingTodoPeriodEnd, scheduledAt: currentDt, tags: pendingTodoTags, withDatetime: true }, ({ recurrence, periodStart, periodEnd, scheduledAt, tags }) => {
+                    pendingTodoTags = tags || [];
                     pendingTodoRecurrence = recurrence;
                     pendingTodoPeriodStart = periodStart;
                     pendingTodoPeriodEnd = periodEnd;
@@ -19891,7 +20133,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const scheduledAt = initialSchedule.scheduledAt;
                 // ★追加: 繰り返し設定があれば、その基準日時(anchorDate)を実際の予定日時に合わせてから保存する
                 const recurrence = pendingTodoRecurrence ? { ...pendingTodoRecurrence, anchorDate: scheduledAt || pendingTodoRecurrence.anchorDate || Date.now() } : null;
-                await dbOp('calendarTodos', 'readwrite', s => s.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence, periodStart: pendingTodoPeriodStart, periodEnd: pendingTodoPeriodEnd, ...todoColorField(pendingTodoColor), ...(initialSchedule.nominalAt ? { recurrenceNominalAt: initialSchedule.nominalAt } : {}) }));
+                await dbOp('calendarTodos', 'readwrite', s => s.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence, periodStart: pendingTodoPeriodStart, periodEnd: pendingTodoPeriodEnd, ...todoTagsField(pendingTodoTags), ...(initialSchedule.nominalAt ? { recurrenceNominalAt: initialSchedule.nominalAt } : {}) }));
                 todoInput.value = '';
                 if (todoDatetimeInput) {
                     todoDatetimeInput.value = '';
@@ -19900,7 +20142,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 pendingTodoRecurrence = null; // ★追加: 追加後は繰り返し設定ボタンをリセットする
                 pendingTodoPeriodStart = null;
                 pendingTodoPeriodEnd = null;
-                pendingTodoColor = null;
+                pendingTodoTags = [];
                 updateTodoRecurrenceButtonStyle();
                 renderCalendarTodos();
                 updateCalendarBadge();
@@ -19980,8 +20222,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         // ★追加: 月カレンダーの月送り
         // ★追加: 月カレンダーの検索欄・絞り込み・解除ボタン
         const monthSearchInput = document.getElementById('calendar-month-search');
+        const btnMonthSearchClearEl = document.getElementById('btn-calendar-month-search-clear');
         if (monthSearchInput) {
             monthSearchInput.addEventListener('input', () => {
+                if (btnMonthSearchClearEl) btnMonthSearchClearEl.style.display = (monthSearchInput.value || calendarSearchTagId) ? '' : 'none'; // ★追加: ✕はすぐに出し入れする
                 clearTimeout(calendarSearchTimer);
                 calendarSearchTimer = setTimeout(runCalendarMonthSearch, 150);
             });
@@ -20000,9 +20244,12 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 runCalendarMonthSearch();
             });
         });
+        // ★変更: 検索欄の右端の✕で、入力とタグの一覧表示をクリアする（「解除」ボタンは廃止）
         const btnMonthSearchClear = document.getElementById('btn-calendar-month-search-clear');
         if (btnMonthSearchClear) btnMonthSearchClear.addEventListener('click', () => {
             if (monthSearchInput) { monthSearchInput.value = ''; monthSearchInput.focus(); }
+            calendarSearchTagId = null;
+            renderCalendarTagBar();
             runCalendarMonthSearch();
         });
 
@@ -20339,9 +20586,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 dateIcon.title = scheduleParts.length > 0 ? scheduleParts.join(' ／ ') + '（クリックで変更）' : '日付・期間・繰り返しを設定（クリック）';
                 dateIcon.style.cssText = `cursor:pointer; flex-shrink:0; display:flex; color:${scheduleParts.length > 0 ? '#0056b3' : '#bbb'};`;
                 dateIcon.addEventListener('click', () => {
-                    openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, color: todo.color, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt, color }) => {
+                    openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, tags: todo.tags, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt, tags }) => {
                         try {
-                            if (normalizeTodoBarColor(color)) todo.color = color; else delete todo.color;
+                            { const tg = normalizeTodoTagIds(tags); if (tg.length) { todo.tags = tg; delete todo.color; } else delete todo.tags; } // ★変更: タグ（付けたら、以前の帯の色は外す）
                             todo.recurrence = recurrence;
                             todo.periodStart = periodStart;
                             todo.periodEnd = periodEnd;
@@ -20770,7 +21017,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         let pendingQuickTodoRecurrence = null; // クイック追加フォームで設定中（まだ保存前）の繰り返し設定
         let pendingQuickTodoPeriodStart = null; // クイック追加フォームで設定中（まだ保存前）の期間
         let pendingQuickTodoPeriodEnd = null;
-        let pendingQuickTodoColor = null;
+        let pendingQuickTodoTags = [];
         function updateQuickTodoRecurrenceButtonStyle() {
             if (!btnSetRecurrence) return;
             applyScheduleButtonStyle(btnSetRecurrence, {
@@ -20782,8 +21029,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         if (btnSetRecurrence) {
             btnSetRecurrence.addEventListener('click', () => {
                 const currentDt = datetimeInput && datetimeInput.value ? new Date(datetimeInput.value).getTime() : null;
-                openRecurrenceModal({ recurrence: pendingQuickTodoRecurrence, periodStart: pendingQuickTodoPeriodStart, periodEnd: pendingQuickTodoPeriodEnd, scheduledAt: currentDt, color: pendingQuickTodoColor, withDatetime: true }, ({ recurrence, periodStart, periodEnd, scheduledAt, color }) => {
-                    pendingQuickTodoColor = color || null;
+                openRecurrenceModal({ recurrence: pendingQuickTodoRecurrence, periodStart: pendingQuickTodoPeriodStart, periodEnd: pendingQuickTodoPeriodEnd, scheduledAt: currentDt, tags: pendingQuickTodoTags, withDatetime: true }, ({ recurrence, periodStart, periodEnd, scheduledAt, tags }) => {
+                    pendingQuickTodoTags = tags || [];
                     pendingQuickTodoRecurrence = recurrence;
                     pendingQuickTodoPeriodStart = periodStart;
                     pendingQuickTodoPeriodEnd = periodEnd;
@@ -20849,7 +21096,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const scheduledAt = initialSchedule.scheduledAt;
                     // ★追加: 繰り返し設定があれば、その基準日時(anchorDate)を実際の予定日時に合わせてから保存する
                     const recurrence = pendingQuickTodoRecurrence ? { ...pendingQuickTodoRecurrence, anchorDate: scheduledAt || pendingQuickTodoRecurrence.anchorDate || Date.now() } : null;
-                    await dbOp('calendarTodos', 'readwrite', s => s.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence, periodStart: pendingQuickTodoPeriodStart, periodEnd: pendingQuickTodoPeriodEnd, ...todoColorField(pendingQuickTodoColor), ...(initialSchedule.nominalAt ? { recurrenceNominalAt: initialSchedule.nominalAt } : {}) }));
+                    await dbOp('calendarTodos', 'readwrite', s => s.put({ id: generateId(), text, done: false, sortOrder: maxOrder + 1, createdAt: Date.now(), completedAt: null, scheduledAt, recurrence, periodStart: pendingQuickTodoPeriodStart, periodEnd: pendingQuickTodoPeriodEnd, ...todoTagsField(pendingQuickTodoTags), ...(initialSchedule.nominalAt ? { recurrenceNominalAt: initialSchedule.nominalAt } : {}) }));
                     input.value = '';
                     if (datetimeInput) {
                         datetimeInput.value = '';
@@ -20858,7 +21105,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     pendingQuickTodoRecurrence = null; // ★追加: 追加後は繰り返し設定ボタンをリセットする
                     pendingQuickTodoPeriodStart = null;
                     pendingQuickTodoPeriodEnd = null;
-                    pendingQuickTodoColor = null;
+                    pendingQuickTodoTags = [];
                     updateQuickTodoRecurrenceButtonStyle();
                     // ★追加: カレンダーモーダルが開いていれば、TODOリスト・バッジ・月カレンダーもその場で反映する
                     renderCalendarTodos();
