@@ -187,7 +187,7 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.9.0';
+const PHONE_VERSION = '1.10.0';
 const PHONE_RELEASE = '2026-12-07';
 // TODOの帯の色（PC版と同じ。既定=青。他の5色は仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
 const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
@@ -1019,7 +1019,7 @@ function renderMonth(main) {
   main.append(h('div', { class: 'modebar' }, h('button', { type: 'button', class: 'btn small' + (completedMode ? ' modeon' : ''), 'aria-pressed': completedMode ? 'true' : 'false',
     onclick: () => { todoDateMode = completedMode ? 'registered' : 'completed'; try { localStorage.setItem('jobnaviDateMode', todoDateMode); } catch (e) { /* 保存できなくても今回は反映 */ } render(); } },
     completedMode ? 'TODO表示: 完了日' : 'TODO表示: 登録日')));
-  { const tags = sortedTodoTags(); if (tags.length) main.append(h('div', { class: 'tagbar' }, tags.map(tag => tagPill(tag, { onclick: () => openTagList(tag.id) })))); } // タグボタン: 押すと、そのタグのTODOを一覧表示
+  main.append(h('div', { class: 'tagbar' }, tagPill({ name: '仕事', color: '#8fd4a8' }, { onclick: openJobList }), sortedTodoTags().map(tag => tagPill(tag, { onclick: () => openTagList(tag.id) })))); // 左端は固定の「仕事」ボタン（編集不可） // タグボタン: 押すと、そのタグのTODOを一覧表示
   const mframe = h('div', { class: 'mframe' + (completedMode ? ' on' : '') });
   mframe.append(h('div', { class: 'dow' }, ['日', '月', '火', '水', '木', '金', '土'].map(d => h('span', null, d))));
   const first = new Date(year, month, 1), startW = first.getDay(), dim = new Date(year, month + 1, 0).getDate();
@@ -1092,6 +1092,24 @@ function renderMonth(main) {
 }
 
 // ---- 日付の詳細 ----
+// 「仕事」ボタン: 登録しているすべての仕事の完了記録（新しい順）。行をタップすると、その日の詳細を開く
+function openJobList() {
+  openSheetKeep(sh => {
+    const rows = [];
+    Object.values(S.entries).forEach(en => Object.entries(en.completedTimestamps || {}).forEach(([key, ts]) => { if (typeof ts === 'number') rows.push({ en, key, ts }); }));
+    rows.sort((a, b) => b.ts - a.ts);
+    sh.append(sheetHead('仕事の完了'), h('div', { style: 'font-size:12px; color:var(--sub); margin:-4px 0 8px' }, `${rows.length}件`));
+    if (!rows.length) { sh.append(h('div', { class: 'card' }, '仕事の完了記録はありません')); return; }
+    let lastLabel = '';
+    rows.forEach(r => {
+      const d = new Date(r.ts), label = `${d.getFullYear()}年${d.getMonth() + 1}月`;
+      if (label !== lastLabel) { sh.append(h('div', { class: 'tglhead' }, label)); lastLabel = label; }
+      const pm = parseCalendarMonthKey(r.key);
+      sh.append(h('div', { class: 'item', style: 'cursor:pointer', onclick: () => { viewDate = new Date(d.getFullYear(), d.getMonth(), 1); render(); openDay(new Date(d.getFullYear(), d.getMonth(), d.getDate())); } },
+        h('div', { class: 'body' }, h('div', { class: 'txt' }, r.en.name || ''), h('div', { class: 'lab', style: 'color:var(--ok)' }, `完了: ${formatMonthDayTimeLabel(r.ts)}${pm ? `（${pm.month}月分）` : ''}`))));
+    });
+  });
+}
 // タグのTODO一覧（完了も含む。月カレンダーの表示日の新しい順）
 function openTagList(tagId) {
   const builder = (sh) => {
@@ -1106,10 +1124,7 @@ function openTagList(tagId) {
     list.forEach(t => {
       const d = new Date(tsOf(t)), label = `${d.getFullYear()}年${d.getMonth() + 1}月`;
       if (label !== lastLabel) { sh.append(h('div', { class: 'tglhead' }, label)); lastLabel = label; }
-      const row = todoRow(t, builder);
-      const body = row.querySelector('.body');
-      if (body) body.append(h('div', { class: 'lab' }, todoTagsOf(t).map(tg => tagPill(tg, { small: true }))));
-      sh.append(row);
+      sh.append(todoRow(t, builder));
     });
   };
   openSheetKeep(builder);
@@ -1126,7 +1141,7 @@ function openDay(d) {
     Object.values(S.entries).forEach(en => { if (en.completedTimestamps) Object.entries(en.completedTimestamps).forEach(([key, ts]) => { const dd = new Date(ts); if (dd.getFullYear() === y && dd.getMonth() === m && dd.getDate() === day) jobs.push({ en, key, ts }); }); });
     if (jobs.length) sh.append(h('div', { class: 'card job' }, h('h3', null, '仕事の完了'),
       jobs.sort((a, b) => a.ts - b.ts).map(j => h('div', { class: 'item' },
-        h('input', { type: 'checkbox', class: 'chk', checked: true, onchange: (e) => { e.target.checked = true; confirmSheetBack(builder, `「${j.en.name}」の${j.key.replace('-', '年')}月の完了を取り消して、未完了に戻しますか？`, '未完了に戻す', () => { toggleEntryMonth(j.en, j.key, true); }); } }),
+        h('input', { type: 'checkbox', class: 'chk', checked: true, onchange: (e) => { e.target.checked = true; confirmSheetBack(builder, `「${j.en.name}」（${j.key.replace('-', '年')}月分）\n${formatMonthDayTimeLabel(j.ts)} に完了しています。\n完了を取り消しますか？`, '取り消す', () => { toggleEntryMonth(j.en, j.key, true); }); } }),
         h('div', { class: 'body' }, h('div', { class: 'txt' }, j.en.name), h('div', { class: 'lab', style: 'color:var(--ok)' }, `完了: ${formatMonthDayTimeLabel(j.ts)}`))))));
     // 期間・メモ
     const key = dateKey(d);
@@ -1135,8 +1150,8 @@ function openDay(d) {
     const periods = bars.filter(b => b.kind === 'todo' && b.id && b.startDay <= day && day <= b.endDay);
     const todosToday = Object.values(S.todos).filter(t => { if (t.periodStart && t.periodEnd) return false; const ts = todoDisplayTs(t); if (!ts) return false; const dd = new Date(ts); return dd.getFullYear() === y && dd.getMonth() === m && dd.getDate() === day; }).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
     const todoCard = h('div', { class: 'card todo' }, h('h3', null, 'TODO'));
-    periods.forEach(p => { const t = S.todos[p.id]; if (t) todoCard.append(todoRow(t, builder)); });
-    todosToday.forEach(t => todoCard.append(todoRow(t, builder)));
+    periods.forEach(p => { const t = S.todos[p.id]; if (t) todoCard.append(todoRow(t, builder, { confirmUndone: true })); });
+    todosToday.forEach(t => todoCard.append(todoRow(t, builder, { confirmUndone: true })));
     if (!periods.length && !todosToday.length) todoCard.append(h('div', { class: 'hint', style: 'padding:2px 0' }, 'この日のTODOはありません'));
     const input = h('input', { type: 'text', placeholder: 'この日のTODOを追加', maxlength: '200' });
     const addTodo = () => { const text = input.value.trim(); if (!text) return; addTodoItem(text, new Date(y, m, day, 0, 0, 0, 0).getTime(), true); input.value = ''; openSheetKeep(builder); };
@@ -1156,9 +1171,9 @@ function openDay(d) {
 }
 function confirmSheetBack(builder, message, okLabel, onOk) {
   openSheet(sh => {
-    sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card' }, message),
+    sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card', style: 'white-space:pre-wrap' }, message),
       h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' },
-        h('button', { class: 'btn', onclick: () => openSheetKeep(builder) }, 'やめる'),
+        h('button', { class: 'btn', onclick: () => openSheetKeep(builder) }, 'キャンセル'),
         h('button', { class: 'btn danger', onclick: () => { onOk(); openSheetKeep(builder); } }, okLabel)));
   });
 }
@@ -1396,13 +1411,23 @@ function completedLabel(t, l) {
   const open = () => { if (pk.showPicker) { try { pk.showPicker(); return; } catch (e) {} } pk.focus(); pk.click(); };
   return h('span', { style: `color:${l.color}; border-bottom:1px dashed currentColor; cursor:pointer; padding:4px 0;`, role: 'button', title: 'タップで完了日時を変更', onclick: open }, l.text + ' ✎', pk);
 }
-function todoRow(t, backBuilder) {
+function todoRow(t, backBuilder, opts = {}) {
   const after = () => { if (backBuilder) openSheetKeep(backBuilder); };
+  const onChk = (e) => {
+    // 日の詳細では、完了のチェックを外す前に確認する（完了した日時が分からなくならないように）
+    if (opts.confirmUndone && !e.target.checked && t.done) {
+      e.target.checked = true;
+      const when = typeof t.completedAt === 'number' ? `${formatMonthDayTimeLabel(t.completedAt)} に完了しています。` : '';
+      confirmSheetBack(backBuilder, `「${t.text}」\n${when}\n完了を取り消しますか？`, '取り消す', () => setTodoDone(t, false));
+      return;
+    }
+    setTodoDone(t, e.target.checked); after();
+  };
   const labels = getTodoDateLabels(t);
   const rec = t.recurrence ? summarizeRecurrence(t.recurrence) : '';
   return h('div', { class: 'item' + (t.done ? ' done' : '') },
-    h('input', { type: 'checkbox', class: 'chk', checked: t.done, onchange: (e) => { setTodoDone(t, e.target.checked); after(); } }),
-    h('div', { class: 'body' }, h('div', { class: 'txt' }, t.text),
+    h('input', { type: 'checkbox', class: 'chk', checked: t.done, onchange: onChk }),
+    h('div', { class: 'body' }, h('div', { class: 'txt' }, todoTagsOf(t).map(tg => tagPill(tg, { small: true })), t.text),
       (labels.length || rec) ? h('div', { class: 'lab' }, labels.map(l => (l.editCompleted && t.done && t.completedAt) ? completedLabel(t, l) : h('span', { style: `color:${l.color}` }, l.text)), rec ? h('span', { style: 'color:var(--sub)' }, icon('repeat', 12), ' ' + rec) : null) : null),
     h('div', { class: 'acts' },
       h('button', { 'aria-label': '編集', onclick: () => editTodo(t, backBuilder) }, icon('pencil', 18)),
@@ -1412,7 +1437,7 @@ function deleteTodoAsk(t, backBuilder) {
   const builder = backBuilder || null;
   const run = () => removeTodo(t.id);
   if (builder) confirmSheetBack(builder, `「${t.text}」を削除しますか？`, '削除する', run);
-  else { openSheet(sh => { sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card' }, `「${t.text}」を削除しますか？`), h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: closeSheet }, 'やめる'), h('button', { class: 'btn danger', onclick: () => { run(); closeSheet(); } }, '削除する'))); }); }
+  else { openSheet(sh => { sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card' }, `「${t.text}」を削除しますか？`), h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: closeSheet }, 'キャンセル'), h('button', { class: 'btn danger', onclick: () => { run(); closeSheet(); } }, '削除する'))); }); }
 }
 function editTodo(t, backBuilder) {
   const fromList = !backBuilder;
@@ -1423,7 +1448,7 @@ function editTodo(t, backBuilder) {
     sh.append(h('h2', null, h('span', null, 'TODOを編集')),
       h('label', { class: 'f' }, '内容', txt), h('div', { style: 'height:6px' }), ed.el, msg,
       h('div', { style: 'display:flex; gap:8px; justify-content:flex-end; margin-top:12px;' },
-        h('button', { class: 'btn', onclick: () => { if (fromList) closeSheet(); else openSheetKeep(backBuilder); } }, 'やめる'),
+        h('button', { class: 'btn', onclick: () => { if (fromList) closeSheet(); else openSheetKeep(backBuilder); } }, 'キャンセル'),
         h('button', { class: 'btn primary', onclick: () => {
           const text = txt.value.trim(); if (!text) { msg.textContent = '内容を入れてください'; return; }
           const r = ed.read(); if (!r) return;
@@ -1451,7 +1476,7 @@ function memoRow(n, backBuilder) {
       h('button', { 'aria-label': '編集', onclick: () => editNote(n, backBuilder) }, icon('pencil', 18)),
       h('button', { 'aria-label': '削除', onclick: () => {
         if (backBuilder) confirmSheetBack(backBuilder, `メモ「${n.text}」を削除しますか？`, '削除する', () => removeNote(n.id));
-        else openSheet(sh => { sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card' }, `メモ「${n.text}」を削除しますか？`), h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: closeSheet }, 'やめる'), h('button', { class: 'btn danger', onclick: () => { removeNote(n.id); closeSheet(); } }, '削除する'))); });
+        else openSheet(sh => { sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card' }, `メモ「${n.text}」を削除しますか？`), h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: closeSheet }, 'キャンセル'), h('button', { class: 'btn danger', onclick: () => { removeNote(n.id); closeSheet(); } }, '削除する'))); });
       } }, icon('x', 18))));
 }
 function editNote(n, backBuilder) {
@@ -1463,7 +1488,7 @@ function editNote(n, backBuilder) {
     sh.append(h('h2', null, h('span', null, 'メモを編集')), h('label', { class: 'f' }, '内容', txt),
       h('label', { class: 'f', style: 'margin-top:8px' }, '開始日', s), h('label', { class: 'f', style: 'margin-top:8px' }, '終了日', e), msg,
       h('div', { style: 'display:flex; gap:8px; justify-content:flex-end; margin-top:8px;' },
-        h('button', { class: 'btn', onclick: () => { if (fromList) closeSheet(); else openSheetKeep(backBuilder); } }, 'やめる'),
+        h('button', { class: 'btn', onclick: () => { if (fromList) closeSheet(); else openSheetKeep(backBuilder); } }, 'キャンセル'),
         h('button', { class: 'btn primary', onclick: () => {
           const text = txt.value.trim(); if (!text) { msg.textContent = '内容を入れてください'; return; }
           if (!s.value) { msg.textContent = '開始日を入れてください'; return; }
@@ -1493,7 +1518,7 @@ function toggleEntryAsk(entry, key) {
   if (!done) { toggleEntryMonth(entry, key, false); return; }
   const [ky, km] = key.split('-').map(Number);
   openSheet(sh => { sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card' }, `「${entry.name}」の${ky}年${km}月の完了を取り消して、未完了に戻しますか？`),
-    h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: closeSheet }, 'やめる'), h('button', { class: 'btn danger', onclick: () => { toggleEntryMonth(entry, key, true); closeSheet(); } }, '未完了に戻す'))); });
+    h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: closeSheet }, 'キャンセル'), h('button', { class: 'btn danger', onclick: () => { toggleEntryMonth(entry, key, true); closeSheet(); } }, '未完了に戻す'))); });
 }
 // ---- 長押し（仕事ボタンの設定メニュー） ----
 const lp = { fired: false, at: 0 };
@@ -1524,7 +1549,7 @@ function openJobRename(en, back) {
     const msg = h('div', { class: 'msg' });
     sh.append(h('h2', null, h('span', null, '名前を変更')), h('label', { class: 'f' }, '仕事の名前', inp), msg,
       h('div', { style: 'display:flex; gap:8px; justify-content:flex-end; margin-top:12px;' },
-        h('button', { class: 'btn', onclick: () => openSheet(back) }, 'やめる'),
+        h('button', { class: 'btn', onclick: () => openSheet(back) }, 'キャンセル'),
         h('button', { class: 'btn primary', onclick: () => {
           const v = inp.value.trim(); if (!v) { msg.textContent = '名前を入れてください'; return; }
           en.name = v; saveEntry(en); closeSheet(); toast('名前を変更しました');
@@ -1564,7 +1589,7 @@ function openJobSchedule(en, back) {
       presets, h('div', { class: 'note', style: 'font-size:11px; color:var(--sub)' }, '先に1つ月をチェックしてからボタンを押すと、その月を起点に自動で選びます（未選択なら4月起点）。'),
       grid, h('label', { class: 'f' }, '終了月（この月までは対象に含みます）', endSel), msg,
       h('div', { style: 'display:flex; gap:8px; justify-content:flex-end; margin-top:12px;' },
-        h('button', { class: 'btn', onclick: () => openSheet(back) }, 'やめる'),
+        h('button', { class: 'btn', onclick: () => openSheet(back) }, 'キャンセル'),
         h('button', { class: 'btn primary', onclick: () => {
           const picked = months.filter(n => boxes[n].checked).sort((a, b) => a - b);
           if (!picked.length) { msg.textContent = '実施する月を1つ以上選んでください'; return; }
@@ -1578,7 +1603,7 @@ function openJobDelete(en, back) {
   openSheet(sh => {
     sh.append(h('h2', null, h('span', null, '確認')), h('div', { class: 'card' }, `「${en.name}」をカレンダーから削除しますか？（この仕事の予定から作られたTODOも一緒に消えます。PCにも同期されます）`),
       h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' },
-        h('button', { class: 'btn', onclick: () => openSheet(back) }, 'やめる'),
+        h('button', { class: 'btn', onclick: () => openSheet(back) }, 'キャンセル'),
         h('button', { class: 'btn danger', onclick: () => {
           const now = Date.now();
           delete S.entries[en.id]; S.tomb['entry:' + en.id] = now;
@@ -1869,7 +1894,7 @@ function openSyncSheet() {
         h('div', { style: 'display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;' },
           h('button', { class: 'btn danger', onclick: () => {
             openSheet(s2 => s2.append(h('h2', null, h('span', null, '同期を解除')), h('div', { class: 'card' }, 'この端末の同期を解除します。この端末のデータはそのまま残り、サーバーのデータも消えません。'),
-              h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: () => openSheetKeep(build) }, 'やめる'),
+              h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: () => openSheetKeep(build) }, 'キャンセル'),
                 h('button', { class: 'btn danger', onclick: async () => { clearInterval(syncTimerId); clearTimeout(syncDebounceId); S.cfg = null; aesKey = null; S.sync = { since: 0, pushed: {} }; await flushState(); setStatus('off', '未設定'); openSheetKeep(build); } }, '解除する'))));
           } }, '同期を解除'),
           h('button', { class: 'btn', onclick: () => setupForm(true) }, '接続先・合言葉を変更'),

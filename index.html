@@ -1397,6 +1397,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     button.todo-tag-pill { cursor: pointer; font-family: inherit; }
     button.todo-tag-pill:hover { filter: brightness(0.95); }
     .todo-tag-pill.active { border: 2px solid #222; font-weight: bold; box-shadow: 0 0 0 1px #fff inset; }
+    .todo-tag-pill.in-row { padding: 0 6px; font-size: 10px; border-radius: 8px; flex-shrink: 0; }
+    .todo-tag-pill.job-tag { font-weight: bold; }
     .todo-tag-pill.small { padding: 0 6px; font-size: 10px; border-radius: 8px; margin-left: 4px; }
     #btn-calendar-month-search-clear:hover { background: #888 !important; }
     .cal-search-results { position: absolute; inset: 0; overflow: auto; background: #fff; font-size: 12px; z-index: 2; }
@@ -1780,7 +1782,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     <div id="delete-popup" class="modern-popup">
         <div class="popup-text" id="popup-msg">削除しますか？</div>
         <div class="popup-buttons">
-            <button class="popup-btn cancel" id="popup-cancel">やめる</button>
+            <button class="popup-btn cancel" id="popup-cancel">キャンセル</button>
             <button class="popup-btn danger" id="popup-ok">削除する</button>
         </div>
     </div>
@@ -2239,7 +2241,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.26.0';
+    const APP_VERSION = '1.27.0';
     const APP_RELEASE_DATE = '2026-12-07';
     let db;
 
@@ -12292,7 +12294,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             return;
                         }
 
-                        // ★追加: 上書きの前に、今のデータを自動で退避する（失敗して、やめるを選んだときは、ここで中止する）
+                        // ★追加: 上書きの前に、今のデータを自動で退避する（失敗して、キャンセルを選んだときは、ここで中止する）
                         const preRestoreNoteSingle = await runPreRestoreSnapshotFlow(btnImport);
                         if (preRestoreNoteSingle === null) {
                             event.target.value = '';
@@ -12467,7 +12469,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     btnExecute.textContent = '⏳ インポート中...'; btnExecute.disabled = true;
 
                     try {
-                        // ★追加: 上書きの前に、今のデータを自動で退避する（失敗して、やめるを選んだときは、ここで中止する）
+                        // ★追加: 上書きの前に、今のデータを自動で退避する（失敗して、キャンセルを選んだときは、ここで中止する）
                         const preRestoreNote = await runPreRestoreSnapshotFlow(btnExecute);
                         if (preRestoreNote === null) {
                             btnExecute.textContent = '選択した仕事をインポート'; btnExecute.disabled = false;
@@ -18421,7 +18423,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             items.forEach(item => {
                 // 実際にあるTODOは、TODOリストと同じ行（チェックボックス・鉛筆・日時・繰り返し・✕）。仕事の完了は、同じ作りの行
                 if (item.type === 'todo' && item.id) {
-                    if (item.record) { const tr = buildCalendarTodoRow(item.record, () => refreshInPlace()); tr.style.marginBottom = '4px'; todoCard.body.appendChild(tr); }
+                    if (item.record) { const tr = buildCalendarTodoRow(item.record, () => refreshInPlace(), { confirmUndone: true }); tr.style.marginBottom = '4px'; todoCard.body.appendChild(tr); }
                     return;
                 }
                 if (item.type === 'job') { const jr = buildDayJobRow(item, () => refreshInPlace()); jr.style.marginBottom = '4px'; jobCard.body.appendChild(jr); return; }
@@ -18657,7 +18659,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (plannedCells.length) lines.push(`・「予定」のままのマス ${plannedCells.length}件（${sample(plannedCells.map(c => c.en.name))}）→ 未完了に戻します`);
             if (pendingTodos.length) lines.push(`・連動で自動作成された未完了のTODO ${pendingTodos.length}件（${sample(pendingTodos.map(t => t.text))}）→ 削除します`);
             if (doneTodos.length) lines.push(`・連動で自動作成された完了済みのTODO ${doneTodos.length}件 → 履歴として残し、連動情報だけ外します`);
-            lines.push('', '※「やめる」を選んでも何も変更せず、次回の起動時にもう一度確認します');
+            lines.push('', '※「キャンセル」を選んでも何も変更せず、次回の起動時にもう一度確認します');
 
             showPopup(window.innerWidth / 2, window.innerHeight * 0.55, lines.join('\n'), async () => {
                 try {
@@ -19527,20 +19529,33 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: 月カレンダーの検索。仕事の完了記録とTODOを全期間から探し、新しい順の一覧で表示する。
     // 一覧の行をクリックすると、その月のカレンダーへ移り、その日の詳細を開く（保存データは変更しない）
     let calendarSearchKind = 'all'; // 'all' | 'job' | 'todo'
+    const CALENDAR_JOB_TAG = '__job__'; // ★追加: 「仕事」ボタンを選んでいるときの値
     let calendarSearchTagId = null; // ★追加: 月カレンダーのタグボタンで選んだタグ（そのタグのTODOを一覧表示する）
     // ★追加: 月カレンダーの、検索欄とカレンダーの間のタグボタン（色の見本＋タグ名）。押すとそのタグのTODOを一覧表示、もう一度押すと戻る
     function renderCalendarTagBar() {
         const bar = document.getElementById('calendar-month-tag-bar');
         if (!bar) return;
-        if (calendarSearchTagId && !todoTags[calendarSearchTagId]) calendarSearchTagId = null;
+        if (calendarSearchTagId && calendarSearchTagId !== CALENDAR_JOB_TAG && !todoTags[calendarSearchTagId]) calendarSearchTagId = null;
         const tags = sortedTodoTags();
         bar.innerHTML = '';
-        bar.style.display = tags.length ? 'flex' : 'none';
+        bar.style.display = 'flex';
+        // ★追加: 左端に固定の「仕事」ボタン（編集不可）。押すと、登録しているすべての仕事の完了記録を一覧表示する
+        const jobBtn = buildTodoTagPill({ name: '仕事', color: '#8fd4a8' }, { button: true, active: calendarSearchTagId === CALENDAR_JOB_TAG });
+        jobBtn.classList.add('job-tag');
+        jobBtn.title = calendarSearchTagId === CALENDAR_JOB_TAG ? 'クリックで一覧を閉じる' : '仕事の完了記録を一覧表示';
+        jobBtn.addEventListener('click', () => {
+            calendarSearchTagId = calendarSearchTagId === CALENDAR_JOB_TAG ? null : CALENDAR_JOB_TAG;
+            calendarSearchResultsHidden = false;
+            renderCalendarTagBar();
+            runCalendarMonthSearch();
+        });
+        bar.appendChild(jobBtn);
         tags.forEach(tag => {
             const btn = buildTodoTagPill(tag, { button: true, active: calendarSearchTagId === tag.id });
             btn.title = calendarSearchTagId === tag.id ? 'クリックで一覧を閉じる' : `「${tag.name}」のTODOを一覧表示`;
             btn.addEventListener('click', () => {
                 calendarSearchTagId = calendarSearchTagId === tag.id ? null : tag.id;
+                calendarSearchResultsHidden = false;
                 renderCalendarTagBar();
                 runCalendarMonthSearch();
             });
@@ -19548,16 +19563,15 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         });
     }
     let calendarSearchTimer = null;
+    let calendarSearchResultsHidden = false; // ★追加: 検索結果から日を開いたあと、一覧だけ隠している
     function normalizeCalendarSearchText(str) { // 全角/半角・大文字/小文字の違いを無視して比較する
         return String(str || '').normalize('NFKC').toLowerCase();
     }
     async function jumpToCalendarMonthDay(ts) {
         const d = new Date(ts);
-        const input = document.getElementById('calendar-month-search');
-        if (input) input.value = '';
-        calendarSearchTagId = null; // ★追加: タグの一覧表示も閉じる
-        renderCalendarTagBar();
-        await runCalendarMonthSearch(); // 検索表示を解除して通常のカレンダーに戻す（先に戻さないと、描画時の高さが崩れる）
+        // ★変更: 検索欄の文字・選んだタグは残し、一覧だけ隠す（検索欄をクリックすると、また一覧が出る。クリアは✕で）
+        calendarSearchResultsHidden = true;
+        await runCalendarMonthSearch(); // 一覧を隠して通常のカレンダーに戻す（先に戻さないと、描画時の高さが崩れる）
         calendarMonthViewDate = new Date(d.getFullYear(), d.getMonth(), 1);
         await renderCalendarMonthView();
         const cell = document.querySelector(`#calendar-month-grid [data-day="${d.getDate()}"]`);
@@ -19570,10 +19584,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const clearBtn = document.getElementById('btn-calendar-month-search-clear');
         if (!input || !panel) return;
         const raw = input.value.trim();
+        const jobOnly = calendarSearchTagId === CALENDAR_JOB_TAG; // ★追加: 「仕事」ボタン
         const tagId = (calendarSearchTagId && todoTags[calendarSearchTagId]) ? calendarSearchTagId : null; // ★追加: タグボタンで選んだタグ
-        const active = raw !== '' || !!tagId;
+        const active = (raw !== '' || !!tagId || jobOnly) && !calendarSearchResultsHidden;
         panel.style.display = active ? 'block' : 'none';
-        if (clearBtn) clearBtn.style.display = active ? '' : 'none';
+        if (clearBtn) clearBtn.style.display = (raw !== '' || calendarSearchTagId) ? '' : 'none'; // ★変更: 一覧を隠していても、検索中なら✕を出す
         if (navRow) { navRow.style.opacity = active ? '0.35' : ''; navRow.style.pointerEvents = active ? 'none' : ''; } // 検索中は月送りを無効にする（表示の高さは変えない）
         if (!active) { panel.innerHTML = ''; return; }
         try {
@@ -19583,7 +19598,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 dbOp('calendarEntries', 'readonly', s => s.getAll()),
                 dbOp('calendarTodos', 'readonly', s => s.getAll())
             ]);
-            if (input.value.trim() !== raw || calendarSearchTagId !== tagId) return; // 読み込み中に入力・タグが変わっていたら、古い結果は捨てる
+            if (input.value.trim() !== raw || calendarSearchTagId !== (jobOnly ? CALENDAR_JOB_TAG : tagId)) return; // 読み込み中に入力・タグが変わっていたら、古い結果は捨てる
 
             const rows = [];
             if (calendarSearchKind !== 'todo' && !tagId) { // ★変更: タグで絞っているときは、仕事は出さない
@@ -19596,7 +19611,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     });
                 });
             }
-            if (calendarSearchKind !== 'job') {
+            if (calendarSearchKind !== 'job' && !jobOnly) { // ★変更: 「仕事」ボタンのときは、TODOは出さない
                 todos.forEach(t => {
                     if (!matches(t.text)) return;
                     if (tagId && !normalizeTodoTagIds(t.tags).includes(tagId)) return; // ★追加: タグで絞る（完了も含める）
@@ -19615,14 +19630,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (rows.length === 0) {
                 const empty = document.createElement('div');
                 empty.className = 'cal-search-empty';
-                empty.textContent = tagId ? `タグ「${todoTags[tagId].name}」のTODOはありません` : '該当するものはありません';
+                empty.textContent = jobOnly ? '仕事の完了記録はありません' : tagId ? `タグ「${todoTags[tagId].name}」のTODOはありません` : '該当するものはありません';
                 panel.appendChild(empty);
                 return;
             }
             const jobCount = rows.filter(r => r.kind === 'job').length;
             const summary = document.createElement('div');
             summary.className = 'cal-search-summary';
-            summary.textContent = (tagId ? `タグ「${todoTags[tagId].name}」${raw ? '＋検索' : ''}: ${rows.length}件（完了を含む）` : `${rows.length}件（仕事の完了 ${jobCount}件 / TODO ${rows.length - jobCount}件）`) + (rows.length > 500 ? ' ※新しい順に500件まで表示' : '');
+            summary.textContent = (jobOnly ? `仕事の完了${raw ? '（検索）' : ''}: ${rows.length}件` : tagId ? `タグ「${todoTags[tagId].name}」${raw ? '＋検索' : ''}: ${rows.length}件（完了を含む）` : `${rows.length}件（仕事の完了 ${jobCount}件 / TODO ${rows.length - jobCount}件）`) + (rows.length > 500 ? ' ※新しい順に500件まで表示' : '');
             panel.appendChild(summary);
 
             // 仕事ごとの完了件数（同じ名前の仕事をまとめて数える）
@@ -19753,7 +19768,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     }
     // ★追加: カレンダー画面のTODO一覧と、日付の詳細の両方で使う、TODOの1行（同じ見た目・同じ操作）。
     // 左にチェックボックス、文章の編集は鉛筆ボタン、日時・繰り返しはアイコン、2行目に「登録・予定・期間」、右端に✕。onChanged()で、呼び出した画面を更新する
-    function buildCalendarTodoRow(todo, onChanged) {
+    function buildCalendarTodoRow(todo, onChanged, opts = {}) {
         const row = document.createElement('div');
         row.className = 'quick-todo-row';
         row.style.cssText = 'display:flex; align-items:flex-start; gap:8px; padding:6px 8px; border:1px solid #eee; border-radius:4px;';
@@ -19762,6 +19777,20 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         cb.checked = todo.done;
         cb.style.marginTop = '3px';
         cb.addEventListener('change', async () => {
+            // ★追加: 日の詳細では、完了のチェックを外す前に確認する（完了した日時が分からなくならないように）
+            if (opts.confirmUndone && !cb.checked && todo.done) {
+                cb.checked = true; // 確認が済むまでは、チェックを残しておく
+                const r = cb.getBoundingClientRect();
+                const when = typeof todo.completedAt === 'number' ? `${formatCalendarDateTime(todo.completedAt)} に完了しています。\n` : '';
+                showPopup(r.left + r.width / 2, r.top, `「${todo.text}」\n${when}完了を取り消しますか？`, async () => {
+                    try {
+                        todo.done = false; todo.completedAt = null;
+                        await dbOp('calendarTodos', 'readwrite', s => s.put(todo));
+                        await onChanged();
+                    } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                }, '取り消す');
+                return;
+            }
             try {
                 todo.done = cb.checked;
                 todo.completedAt = cb.checked ? Date.now() : null; // 完了日時を記録
@@ -19803,6 +19832,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         });
         labelRow.appendChild(dateIcon);
 
+        todoTagsOf(todo).forEach(tg => { const p = buildTodoTagPill(tg); p.classList.add('in-row'); labelRow.appendChild(p); }); // ★追加: タグ（TODO名の左）
         const label = document.createElement('span');
         label.textContent = todo.text;
         label.style.cssText = `font-size:13px; min-width:0; word-break:break-all; ${todo.done ? 'color:#999; text-decoration:line-through;' : ''}`;
@@ -19892,7 +19922,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (cb.checked) return;
             cb.checked = true; // 確認が済むまでは、チェックを残しておく
             const r = cb.getBoundingClientRect();
-            showPopup(r.left + r.width / 2, r.top, `「${item.fullName}」の完了を取り消して、未完了に戻しますか？`, async () => {
+            showPopup(r.left + r.width / 2, r.top, `「${item.fullName}」\n${formatCalendarDateTime(item.completedAt)} に完了しています。\n完了を取り消しますか？`, async () => {
                 try {
                     const entry = await dbOp('calendarEntries', 'readonly', s => s.get(item.entryId));
                     if (!entry) return;
@@ -19904,7 +19934,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 } catch (err) {
                     alert('操作に失敗しました: ' + err.message);
                 }
-            }, false);
+            }, '取り消す');
         });
         const textGroup = document.createElement('span');
         textGroup.style.cssText = 'flex:1; display:flex; flex-direction:column; gap:2px; min-width:0;';
@@ -20225,10 +20255,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const btnMonthSearchClearEl = document.getElementById('btn-calendar-month-search-clear');
         if (monthSearchInput) {
             monthSearchInput.addEventListener('input', () => {
+                calendarSearchResultsHidden = false;
                 if (btnMonthSearchClearEl) btnMonthSearchClearEl.style.display = (monthSearchInput.value || calendarSearchTagId) ? '' : 'none'; // ★追加: ✕はすぐに出し入れする
                 clearTimeout(calendarSearchTimer);
                 calendarSearchTimer = setTimeout(runCalendarMonthSearch, 150);
             });
+            const reshowResults = () => { if (calendarSearchResultsHidden) { calendarSearchResultsHidden = false; runCalendarMonthSearch(); } };
+            monthSearchInput.addEventListener('focus', reshowResults); // ★追加: 検索欄をクリックすると、隠していた一覧をまた出す
+            monthSearchInput.addEventListener('click', reshowResults);
             monthSearchInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape' && monthSearchInput.value) {
                     e.stopPropagation();
@@ -20240,6 +20274,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         document.querySelectorAll('.calendar-search-kind[data-kind]').forEach(btn => {
             btn.addEventListener('click', () => {
                 calendarSearchKind = btn.dataset.kind;
+                calendarSearchResultsHidden = false;
                 document.querySelectorAll('.calendar-search-kind[data-kind]').forEach(b => b.classList.toggle('active', b === btn));
                 runCalendarMonthSearch();
             });
@@ -20249,6 +20284,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         if (btnMonthSearchClear) btnMonthSearchClear.addEventListener('click', () => {
             if (monthSearchInput) { monthSearchInput.value = ''; monthSearchInput.focus(); }
             calendarSearchTagId = null;
+            calendarSearchResultsHidden = false;
             renderCalendarTagBar();
             runCalendarMonthSearch();
         });
