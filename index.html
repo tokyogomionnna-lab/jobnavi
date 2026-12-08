@@ -2241,7 +2241,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.28.0';
+    const APP_VERSION = '1.29.0';
     const APP_RELEASE_DATE = '2026-12-08';
     let db;
 
@@ -6796,7 +6796,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     }
 
 
-    async function processIncomingStamp(file, step, mediaCol, onDone) {
+    async function processIncomingStamp(file, step, mediaCol, onDone, opts = {}) {
         if (!file) return;
         const qKey = getCurrentQuality();
         let blobToUse = null;
@@ -6831,12 +6831,23 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             let pixelW = (initWPercent / 100) * cW;
             let pixelH = pixelW / aspect;
             let initHPercent = (pixelH / cH) * 100;
+            let initLeft = 5, initTop = 5;
+            // ★追加: 画像の範囲コピーを貼るときは、コピーした範囲と同じ実寸(px)にし、右クリックした位置に中心を合わせる
+            if (opts.sizePx && opts.sizePx.w > 0 && opts.sizePx.h > 0 && cW > 0 && cH > 0) {
+                const zf = (appState.zoomState[step.id] && appState.zoomState[step.id].isZoomed) ? 2 : 1;
+                initWPercent = (opts.sizePx.w * zf / cW) * 100;
+                initHPercent = (opts.sizePx.h * zf / cH) * 100;
+            }
+            if (opts.centerPct) {
+                initLeft = opts.centerPct.x - initWPercent / 2;
+                initTop = opts.centerPct.y - initHPercent / 2;
+            }
 
             // ★変更: スタンプはメモ非連動のため番号を振らない（既存データの番号付きスタンプはそのまま維持される）
             step.annotations = step.annotations || [];
             const newIndex = step.annotations.length;
             const newStampAnn = {
-                type: 'image', left: 5, top: 5, width: initWPercent, height: initHPercent,
+                type: 'image', left: initLeft, top: initTop, width: initWPercent, height: initHPercent,
                 num: null, memo: '', localId: localId, isLine: false, imageBlob: blobToUse, aspectRatio: aspect
             };
             step.annotations.push(newStampAnn);
@@ -8799,8 +8810,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     // ★追加: Shiftキーを押しながらのクリックは複数選択のトグル（ドラッグ移動はしない）
                     if (e.shiftKey) {
                         e.preventDefault(); e.stopPropagation();
-                        bootstrapAnnotationSelectionFromFocus(container, step, shape); // ★追加: 直前に普通クリックしていた図形も複数選択に含める
-                        toggleAnnotationSelection(ann.localId, container, step, reRenderCallback, shape);
+                        // ★変更: 離せば複数選択の切り替え、ドラッグすれば水平・垂直に移動
+                        deferShiftPressToDragOrToggle(e, e.currentTarget, () => {
+                            bootstrapAnnotationSelectionFromFocus(container, step, shape); // ★追加: 直前に普通クリックしていた図形も複数選択に含める
+                            toggleAnnotationSelection(ann.localId, container, step, reRenderCallback, shape);
+                        });
                         return;
                     }
 
@@ -8857,7 +8871,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         if (nowLocked) { dragController.abort(); return; }
                         let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
                         let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                        const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy; // ★追加: Shiftで水平・垂直
                         if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
+                        if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0; // 吸着でずれた方向は戻す
                         // ★修正: 端点ごとに別々にクランプすると線が伸び縮みしてしまうため、
                         // 両端点が同時に範囲内へ収まるよう移動量(dx/dy)自体を制限する
                         if (!lineMoveRange) lineMoveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 見た目の外枠で判定し、1/10が画面内に残るところまで外へ出せる
@@ -9379,8 +9395,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         // ★追加: Shiftキーを押しながらのクリックは複数選択のトグル（ドラッグ移動はしない）
                         if (e.shiftKey) {
                             e.preventDefault(); e.stopPropagation();
-                            bootstrapAnnotationSelectionFromFocus(container, step, shape); // ★追加: 直前に普通クリックしていた図形も複数選択に含める
-                            toggleAnnotationSelection(ann.localId, container, step, reRenderCallback, shape);
+                            // ★変更: 離せば複数選択の切り替え、ドラッグすれば水平・垂直に移動
+                            deferShiftPressToDragOrToggle(e, e.currentTarget, () => {
+                                bootstrapAnnotationSelectionFromFocus(container, step, shape);
+                                toggleAnnotationSelection(ann.localId, container, step, reRenderCallback, shape);
+                            });
                             return;
                         }
 
@@ -9435,7 +9454,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             if (nowLocked) { dragController.abort(); return; }
                             let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
                             let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                            const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy; // ★追加: Shiftで水平・垂直
                             if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
+                            if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0; // 吸着でずれた方向は戻す
                             if (!moveRange) moveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 回転後の見た目の外枠で判定（1/10は画面内に残す）
                             const mv = clampToMoveRange(moveRange, dx, dy);
                             const newLeft = startShapeLeft + mv.dx;
@@ -9674,8 +9695,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     // ★追加: Shiftキーを押しながらのクリックは複数選択のトグル（ドラッグ移動はしない）
                     if (e.shiftKey) {
                         e.preventDefault(); e.stopPropagation();
-                        bootstrapAnnotationSelectionFromFocus(container, step, shape); // ★追加: 直前に普通クリックしていた図形も複数選択に含める
-                        toggleAnnotationSelection(ann.localId, container, step, reRenderCallback, shape);
+                        // ★変更: 離せば複数選択の切り替え、ドラッグすれば水平・垂直に移動
+                        deferShiftPressToDragOrToggle(e, e.currentTarget, () => {
+                            bootstrapAnnotationSelectionFromFocus(container, step, shape); // ★追加: 直前に普通クリックしていた図形も複数選択に含める
+                            toggleAnnotationSelection(ann.localId, container, step, reRenderCallback, shape);
+                        });
                         return;
                     }
 
@@ -9730,7 +9754,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         if (nowLocked) { dragController.abort(); return; }
                         let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
                         let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+                        const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy; // ★追加: Shiftで水平・垂直
                         if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
+                        if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0; // 吸着でずれた方向は戻す
                         if (!moveRange) moveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 回転後の見た目の外枠で判定（1/10は画面内に残す）
                         const mv = clampToMoveRange(moveRange, dx, dy);
                         const newLeft = startShapeLeft + mv.dx;
@@ -10464,6 +10490,25 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             dxLo: Math.min(0, marginBounds.minX + kw - vr), dxHi: Math.max(0, marginBounds.maxX - kw - vl),
             dyLo: Math.min(0, marginBounds.minY + kh - vb), dyHi: Math.max(0, marginBounds.maxY - kh - vt)
         };
+    }
+    // ★追加(v1.29.0): Shiftを押しながら動かすと、水平・垂直のどちらか(動かした量の大きい方)だけに動く
+    function applyMoveAxisLock(dx, dy, ev, rect) {
+        if (!ev || !ev.shiftKey) return { dx, dy, lock: null };
+        const lock = Math.abs(dx * rect.width) >= Math.abs(dy * rect.height) ? 'x' : 'y';
+        return lock === 'x' ? { dx, dy: 0, lock } : { dx: 0, dy, lock };
+    }
+    // Shiftを押しながら図形を押した場合: そのまま離せば複数選択の切り替え、ドラッグすれば水平・垂直に動かす
+    function deferShiftPressToDragOrToggle(e, el, onToggle) {
+        const sx = e.clientX, sy = e.clientY;
+        const ac = new AbortController();
+        document.addEventListener('mousemove', (ev) => {
+            if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+            ac.abort();
+            // Shiftなしの押下として、改めて通常のドラッグを始める（動かしている間のShiftで水平・垂直に絞られる）
+            el.dispatchEvent(new MouseEvent('mousedown', { clientX: sx, clientY: sy, button: 0, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, bubbles: true, cancelable: true }));
+            document.dispatchEvent(new MouseEvent('mousemove', { clientX: ev.clientX, clientY: ev.clientY, shiftKey: ev.shiftKey, altKey: ev.altKey, ctrlKey: ev.ctrlKey, bubbles: true }));
+        }, { signal: ac.signal });
+        document.addEventListener('mouseup', () => { ac.abort(); onToggle(); }, { signal: ac.signal });
     }
     const clampToMoveRange = (range, dx, dy) => ({ dx: Math.max(range.dxLo, Math.min(range.dxHi, dx)), dy: Math.max(range.dyLo, Math.min(range.dyHi, dy)) });
 
@@ -11785,6 +11830,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
                 const mediaContainer = mediaArea.querySelector('.media-container');
                 const pasteAnnotationItem = document.getElementById('img-ctx-paste-annotation');
+                imgCtxStampCursorPercent = null; // ★追加: 画像の範囲コピーをスタンプとして貼る位置（右クリックした位置）
+                if (showImagePaste && mediaContainer) {
+                    const cr0 = mediaContainer.getBoundingClientRect();
+                    if (cr0.width && cr0.height) imgCtxStampCursorPercent = { x: ((e.clientX - cr0.left) / cr0.width) * 100, y: ((e.clientY - cr0.top) / cr0.height) * 100 };
+                }
                 if (showAnnotationPaste && mediaContainer) {
                     const containerRect = mediaContainer.getBoundingClientRect();
                     const marginBounds = getMarginClampBounds(mediaContainer, mediaArea); // ★追加: 画像外の余白へも貼り付けられるようクランプ範囲を広げる
@@ -11844,12 +11894,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             await executeInlineCopy();
         });
 
+        let imgCtxStampCursorPercent = null;
         document.getElementById('img-ctx-paste-stamp').addEventListener('click', async () => {
             if (imgCtxMenu) imgCtxMenu.style.display = 'none';
             const step = appState.currentSteps.find(s => s.id === appState.currentStepId);
             const mediaCol = document.getElementById('main-canvas-container');
             if (step && appState.copiedImageBlob) {
-                await processIncomingStamp(appState.copiedImageBlob, step, mediaCol, renderCurrentStep);
+                await processIncomingStamp(appState.copiedImageBlob, step, mediaCol, renderCurrentStep, { sizePx: appState.copiedImageBlobSize, centerPct: imgCtxStampCursorPercent }); // ★変更: コピーした大きさで、右クリックした位置に
                 showToast('スタンプとして貼り付けました');
             }
         });
@@ -13445,7 +13496,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (nowLocked) { dragController.abort(); return; }
             let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
             let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+            const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy; // ★追加: Shiftで水平・垂直
             if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
+            if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0; // 吸着でずれた方向は戻す
             // ★修正: 図形ごとに個別クランプすると選択図形どうしの相対位置が崩れるため、
             // 選択中の全図形(の代表点)が同時に範囲内へ収まるよう移動量(dx/dy)自体を制限する
             // ★変更: 図形ごとに、回転後の見た目の外枠の1/10が画面内に残る範囲を求め、その重なりで制限する
@@ -16299,9 +16352,15 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             canvas.height = Math.max(1, sourceH);
             ctx.drawImage(img, sourceX, sourceY, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
 
+            // ★追加: コピーした範囲の実寸(px。ズーム倍率は打ち消す)を覚えておき、スタンプとして貼るときに同じ大きさにする
+            const copyContainer = document.querySelector('#main-canvas-container .media-container');
+            const copyZf = (appState.zoomState[step.id] && appState.zoomState[step.id].isZoomed) ? 2 : 1;
+            const ccr = copyContainer ? copyContainer.getBoundingClientRect() : null;
+            const copiedSize = (ccr && ccr.width && ccr.height) ? { w: (sel.width / 100) * ccr.width / copyZf, h: (sel.height / 100) * ccr.height / copyZf } : null;
             canvas.toBlob(async (copiedBlob) => {
                 if (copiedBlob) {
                     appState.copiedImageBlob = copiedBlob;
+                    appState.copiedImageBlobSize = copiedSize;
                     appState.copiedImageBlobAt = Date.now(); // ★追加: annotationコピーとの新旧比較に使う
                     try {
                         await navigator.clipboard.write([new ClipboardItem({ 'image/png': copiedBlob })]);
