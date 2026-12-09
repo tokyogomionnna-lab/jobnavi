@@ -2117,8 +2117,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             <span id="calendar-todo-tab-pending" class="calendar-todo-tab active" style="font-size: 13px; font-weight: bold; cursor: pointer; padding-bottom: 2px;">TODO</span>
                             <span id="calendar-todo-tab-upcoming" class="calendar-todo-tab" style="font-size: 13px; font-weight: bold; cursor: pointer; padding-bottom: 2px; color: #999;">予定</span>
                             <span id="calendar-todo-tab-done" class="calendar-todo-tab" style="font-size: 13px; font-weight: bold; cursor: pointer; padding-bottom: 2px; color: #999;">完了</span>
-                            <!-- ★追加: ゴミ箱（今日削除したTODO・メモ）。タブの右端 -->
-                            <span id="calendar-todo-tab-trash" class="calendar-todo-tab" title="ゴミ箱（今日削除したものが入ります）" style="font-size: 13px; font-weight: bold; cursor: pointer; padding-bottom: 2px; color: #999; display: inline-flex; align-items: center; gap: 2px;"><svg class="app-icon" viewBox="0 0 24 24" style="margin: 0; width: 15px; height: 15px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg><span class="trash-count" style="font-size: 10px;"></span></span>
+                            <!-- ★追加: ゴミ箱（削除したTODO・メモを7日間保管）。タブの右端 -->
+                            <span id="calendar-todo-tab-trash" class="calendar-todo-tab" title="ゴミ箱（削除したものが7日間入ります）" style="font-size: 13px; font-weight: bold; cursor: pointer; padding-bottom: 2px; color: #999; display: inline-flex; align-items: center; gap: 2px;"><svg class="app-icon" viewBox="0 0 24 24" style="margin: 0; width: 15px; height: 15px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg><span class="trash-count" style="font-size: 10px;"></span></span>
                         </div>
                         <input type="text" id="calendar-todo-input" placeholder="やることを入力" style="flex: 1; padding: 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; height: 100%; box-sizing: border-box; min-width: 0;">
                         <!-- ★変更: 日時入力欄はアイコンボタンにし、押した時だけ日時ピッカーを開く。裏のinput自体は非表示のまま値を保持する -->
@@ -2238,10 +2238,63 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 <script>
     const DB_NAME = 'JobProcedureDB_v5'; 
     const DB_VERSION = 8; // ★変更: 資料庫（Excel/Word/PDF保管）用のストア(archiveCategories/archiveDocs)を追加
+
+    // ★追加(v1.33.0): お知らせの表示（ブラウザ標準のalertの代わりに、アプリの見た目で出す）。
+    // ・OK(またはEnter/Esc)で閉じる。続けて呼ばれたときは、標準のalertと同じく1つずつ順番に出す
+    // ・標準のalertと違い、表示中も後ろの処理は止まらない。閉じたあとに続けたい処理があるときは、await appAlert(...) とする
+    // ・win を渡すと、そのウィンドウ(小窓など)の中に出す
+    let appAlertQueue = Promise.resolve();
+    function appAlert(message, win) {
+        const w = win || window;
+        const show = () => new Promise(resolve => {
+            const doc = w.document;
+            if (!doc || !doc.body) { try { w.alert(String(message)); } catch (e) { /* 出せなくても処理は続ける */ } resolve(); return; }
+            const host = (doc.fullscreenElement && doc.fullscreenElement !== doc.documentElement) ? doc.fullscreenElement : doc.body;
+            const prevFocus = doc.activeElement;
+            const overlay = doc.createElement('div');
+            overlay.className = 'app-alert-overlay';
+            overlay.setAttribute('role', 'alertdialog');
+            overlay.setAttribute('aria-modal', 'true');
+            overlay.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.35); z-index:2147483000; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box;';
+            const box = doc.createElement('div');
+            box.style.cssText = 'background:#fff; color:#1d2433; border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,0.3); width:min(460px, 100%); max-height:80vh; display:flex; flex-direction:column; font-size:13px; line-height:1.7;';
+            const msg = doc.createElement('div');
+            msg.textContent = String(message);
+            msg.style.cssText = 'padding:18px 18px 10px; white-space:pre-wrap; word-break:break-word; overflow:auto;';
+            const row = doc.createElement('div');
+            row.style.cssText = 'display:flex; justify-content:flex-end; padding:8px 14px 14px;';
+            const okBtn = doc.createElement('button');
+            okBtn.type = 'button';
+            okBtn.textContent = 'OK';
+            okBtn.style.cssText = 'min-width:84px; padding:6px 18px; border:none; border-radius:4px; background:#2f6df6; color:#fff; font-size:13px; cursor:pointer;';
+            const close = () => {
+                w.removeEventListener('keydown', onKey, true);
+                overlay.remove();
+                try { if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus(); } catch (e) { /* 戻せなくてもよい */ }
+                resolve();
+            };
+            const onKey = (e) => {
+                if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+                if (e.key !== 'Tab') e.stopPropagation(); // 表示中は、後ろの画面のキー操作(削除・元に戻すなど)を動かさない
+            };
+            okBtn.addEventListener('click', close);
+            overlay.addEventListener('mousedown', (e) => e.stopPropagation());
+            overlay.addEventListener('click', (e) => e.stopPropagation());
+            w.addEventListener('keydown', onKey, true); // 画面のほかのキー操作より先に受け取る
+            row.appendChild(okBtn);
+            box.appendChild(msg); box.appendChild(row);
+            overlay.appendChild(box);
+            host.appendChild(overlay);
+            okBtn.focus();
+        });
+        const p = appAlertQueue.then(show, show);
+        appAlertQueue = p.catch(() => {});
+        return p;
+    }
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.30.0';
+    const APP_VERSION = '1.33.0';
     const APP_RELEASE_DATE = '2026-12-09';
     let db;
 
@@ -3191,7 +3244,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
         yield `{"version":7,"type":"all","categories":${JSON.stringify(categories)},"jobs":${JSON.stringify(jobs)},` +
               `"calendarEntries":${JSON.stringify(calendarEntries)},"calendarTodos":${JSON.stringify(calendarTodos)},` +
-              `"holidayOverrides":${JSON.stringify(holidayOverrides)},"calendarNotes":${JSON.stringify(calendarNotes)},"todoTags":${JSON.stringify(todoTags)},` + // ★追加: タグ // ★追加: 祝日の修正・メモもバックアップに含める
+              `"holidayOverrides":${JSON.stringify(holidayOverrides)},"calendarNotes":${JSON.stringify(calendarNotes)},"todoTags":${JSON.stringify(todoTags)},"calendarTrash":${JSON.stringify(calendarTrash)},` + // ★追加: ゴミ箱 // ★追加: タグ // ★追加: 祝日の修正・メモもバックアップに含める
               `"archiveCategories":${JSON.stringify(archiveCategories)},"steps":[`;
 
         // 手順: 1件ずつ画像をBase64化して書き出す(同時に全件を展開しない)
@@ -3983,7 +4036,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         let json;
         try { json = JSON.parse(text); } catch (e) { throw new Error('サーバーから想定外の返事です（GASの公開設定が「全員」になっているか確認してください）'); }
         if (!json.ok) {
-            if (json.error === 'auth') throw new Error('合言葉が違います（別の合言葉で設定済みのサーバーです）');
+            if (json.error === 'auth') throw new Error('合言葉が違います（別の合言葉で設定済みのサーバーです。忘れた場合は、同期の画面の「合言葉を忘れたときは」を見てください）');
             throw new Error('サーバーのエラー: ' + json.error);
         }
         return json;
@@ -4148,6 +4201,23 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         setTimeout(() => { syncNow('startup'); }, 2000);
     }
 
+    // ★追加(v1.31.0): 合言葉を忘れたときの復旧手順（同期の画面に、開いて読める形で出す）
+    const SYNC_PASSPHRASE_RECOVERY_STEPS = ["この端末のデータは消えません。サーバーのデータを空にして、新しい合言葉で作り直します。", "1. 念のため、PCで手動バックアップ(💾)を取ります。", "2. 同期に使っているGoogleスプレッドシートを開き、「items」シートの2行目から下を、すべて削除します。（暗号化されていて、誰にも読めないデータです）", "3. 同じスプレッドシートの「拡張機能」→「Apps Script」→ 左の歯車「プロジェクトの設定」→「スクリプト プロパティ」で、「AUTH_HASH」だけを削除します。「VER」は消しません。（再デプロイは不要です）", "4. データがいちばん揃っている端末(ふつうはPC)で、「接続先・合言葉を変更」から、同じURLと新しい合言葉を入れて「保存して同期を始める」を押します。この端末のデータがサーバーに送られます。", "5. ほかの端末(スマホなど)でも、「接続先・合言葉を変更」から、同じURLと同じ新しい合言葉を入れます。"];
+    function buildSyncRecoveryDetails() {
+        const det = document.createElement('details');
+        det.style.cssText = 'margin-top:10px; border:1px solid #e3e6ec; border-radius:4px; padding:6px 10px; background:#fafbfc;';
+        const sum = document.createElement('summary');
+        sum.textContent = '合言葉を忘れたときは';
+        sum.style.cssText = 'cursor:pointer; font-weight:bold; color:#2f6df6;';
+        det.appendChild(sum);
+        SYNC_PASSPHRASE_RECOVERY_STEPS.forEach((t, i) => {
+            const p = document.createElement('div');
+            p.textContent = t;
+            p.style.cssText = `margin-top:6px; ${i === 0 ? 'color:#6b7686;' : ''}`;
+            det.appendChild(p);
+        });
+        return det;
+    }
     function openSyncDialog() {
         let overlay = document.getElementById('sync-dialog');
         if (overlay) overlay.remove();
@@ -4186,7 +4256,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const note = document.createElement('div');
                 note.style.cssText = 'margin-top:8px; color:#6b7686;';
                 note.textContent = '画面を見ている間は2分ごと、データを変えたとき、アプリを開いたときに自動で同期します。';
-                body.append(u, statusLine, note);
+                body.append(u, statusLine, note, buildSyncRecoveryDetails()); // ★追加: 合言葉を忘れたときの手順
                 const syncBtn = mkBtn('今すぐ同期', true);
                 syncBtn.addEventListener('click', async () => { syncBtn.disabled = true; await syncNow('manual'); syncBtn.disabled = false; });
                 const changeBtn = mkBtn('接続先・合言葉を変更', false);
@@ -4240,7 +4310,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             warn.innerHTML = '<b>合言葉を忘れると、サーバーのデータは誰にも読めません。</b>（この端末のデータは残ります）<br>この端末には、合言葉そのものではなく、そこから作った鍵を保存します。';
             const msg = document.createElement('div');
             msg.style.cssText = 'color:#dc3545; min-height:1.2em; word-break:break-all;';
-            body.append(warn, msg);
+            body.append(warn, buildSyncRecoveryDetails(), msg); // ★追加: 合言葉を忘れたときの手順
             const btnRow = document.createElement('div');
             btnRow.style.cssText = 'display:flex; gap:8px; justify-content:flex-end; padding:10px 14px; border-top:1px solid #e3e6ec;';
             const cancel = mkBtn('戻る', false);
@@ -4460,7 +4530,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     });
                 });
             } catch (err) {
-                alert('並び替えに失敗しました: ' + err.message);
+                appAlert('並び替えに失敗しました: ' + err.message);
                 reloadSteps();
             } finally {
                 appState.dragTabId = null;
@@ -4719,7 +4789,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             });
             loadSidebar();
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -4941,7 +5011,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             renderSidebarQuickAccess(); // ★追加: お気に入り・最近開いた仕事
             categoriesContainer.scrollTop = savedScrollTop; // ★追加：スクロール位置復元
         } catch (err) {
-            alert('サイドバーの読み込みに失敗しました: ' + err.message);
+            appAlert('サイドバーの読み込みに失敗しました: ' + err.message);
         }
     }
 
@@ -5066,7 +5136,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await dbOp('categories', 'readwrite', s => s.put(cat));
                 loadSidebar();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
 
@@ -5117,7 +5187,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         await dbOp('categories', 'readwrite', s => s.put(cat));
                         loadSidebar();
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 });
             };
@@ -5127,7 +5197,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (!appState.clipboardJobId) return;
                 try {
                     const sourceJob = await dbOp('jobs', 'readonly', s => s.get(appState.clipboardJobId));
-                    if (!sourceJob) { alert('コピー元の仕事が見つかりません。'); return; }
+                    if (!sourceJob) { appAlert('コピー元の仕事が見つかりません。'); return; }
 
                     const newJobId = generateId();
                     const newJob = { ...sourceJob, id: newJobId, categoryId: cat.id, name: sourceJob.name + ' (コピー)' };
@@ -5154,13 +5224,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     showToast(`「${sourceJob.name}」を貼り付けました`);
                     await updateStorageMeter();
                 } catch (err) {
-                    alert('貼り付けに失敗しました: ' + err.message);
+                    appAlert('貼り付けに失敗しました: ' + err.message);
                 }
             };
             
             deleteBtn.onclick = async () => {
                 sidebarCtxMenu.style.display = 'none';
-                if (cat.id === 'default') { alert('「未分類」カテゴリは削除できません。'); return; }
+                if (cat.id === 'default') { appAlert('「未分類」カテゴリは削除できません。'); return; }
                 
                 const allCatJobs = await dbOp('jobs', 'readonly', s => s.index('categoryId').getAll(IDBKeyRange.only(cat.id)));
                 const msg = allCatJobs.length > 0 
@@ -5180,7 +5250,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         loadSidebar();
                         await updateStorageMeter();
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                         loadSidebar();
                     }
                 });
@@ -5248,7 +5318,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         }
                         loadSidebar();
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 });
             };
@@ -5282,7 +5352,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         loadSidebar();
                         await updateStorageMeter();
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 });
             };
@@ -5321,7 +5391,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         await updateStorageMeter();
                     }
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             };
             input.addEventListener('blur', finishAdd);
@@ -5439,7 +5509,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     }
                 }
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
     }
@@ -5477,7 +5547,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await moveJobToPosition(appState.dragSource.id, cat.id, job.id, isTop);
                     loadSidebar();
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             }
         });
@@ -5517,7 +5587,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 }
                 loadSidebar();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
     }
@@ -5550,7 +5620,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await moveCategoryToPosition(appState.dragSource.id, targetCatId, found.isTop);
                 loadSidebar();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
     }
@@ -5577,7 +5647,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 }
             }
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     });
 
@@ -5626,7 +5696,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             updateActiveJobHighlight(); // ★修正: loadSidebar()による全体再構築だとクリックのたびにちらついていたため、軽量版に変更
             await updateStorageMeter();
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -5673,7 +5743,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             renderTabs();
             renderCurrentStep();
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -5864,7 +5934,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     exitLinkMode();
                 }
             } catch (err) {
-                alert('リンクの作成に失敗しました: ' + err.message);
+                appAlert('リンクの作成に失敗しました: ' + err.message);
                 exitLinkMode();
             }
         }, false);
@@ -5989,7 +6059,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 });
                 if (subActions.length === 1) pushUndoAction(subActions[0]);
                 else if (subActions.length > 1) pushUndoAction({ type: 'batch', stepId: step.id, actions: subActions });
-                dbOp('steps', 'readwrite', s => s.put(step)).catch(err => alert('操作に失敗しました: ' + err.message));
+                dbOp('steps', 'readwrite', s => s.put(step)).catch(err => appAlert('操作に失敗しました: ' + err.message));
             }
         });
         document.addEventListener('keyup', (e) => {
@@ -6521,7 +6591,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 btnA3.disabled = false;
 
             } catch (e) {
-                alert('PDF作成中にエラーが発生しました: ' + e.message);
+                appAlert('PDF作成中にエラーが発生しました: ' + e.message);
                 btn.textContent = originalText;
                 btnA4.disabled = false;
                 btnA3.disabled = false;
@@ -6613,7 +6683,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         await dbOp('steps', 'readwrite', s => s.put(step));
                         renderTabs();
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 }, true, true);
             });
@@ -6632,7 +6702,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             renderCurrentStep();
                             await updateStorageMeter();
                         } catch (err) {
-                            alert('操作に失敗しました: ' + err.message);
+                            appAlert('操作に失敗しました: ' + err.message);
                         }
                     }
                     return;
@@ -6660,7 +6730,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     renderCurrentStep();
                     await updateStorageMeter();
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             };
 
@@ -6805,11 +6875,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             try {
                 const blobs = await convertPdfToImages(file, qKey);
                 if (blobs && blobs.length > 0) blobToUse = blobs[0];
-            } catch(e) { alert('スタンプ用PDF読込に失敗しました。'); return; }
+            } catch(e) { appAlert('スタンプ用PDF読込に失敗しました。'); return; }
         } else if (file.type.startsWith('image/')) {
             try { blobToUse = await optimizeImage(file, qKey); }
             catch(e) { blobToUse = file; }
-        } else { alert('画像またはPDFを選択してください。'); return; }
+        } else { appAlert('画像またはPDFを選択してください。'); return; }
 
         if (!blobToUse) return;
 
@@ -6857,7 +6927,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (onDone) onDone();
             await updateStorageMeter();
         };
-        img.onerror = () => { URL.revokeObjectURL(url); alert('スタンプ画像の読み込みに失敗しました'); };
+        img.onerror = () => { URL.revokeObjectURL(url); appAlert('スタンプ画像の読み込みに失敗しました'); };
         img.src = url;
     }
 
@@ -6899,7 +6969,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     }
                 }
             } catch (pdfErr) {
-                alert('PDFの読み込みに失敗しました。ファイルが未対応の形式か、暗号化されている可能性があります。\n詳細: ' + (pdfErr.message || pdfErr));
+                appAlert('PDFの読み込みに失敗しました。ファイルが未対応の形式か、暗号化されている可能性があります。\n詳細: ' + (pdfErr.message || pdfErr));
                 if (mediaArea) {
                     mediaArea.innerHTML = '<p>ここをクリックしてペースト、ドラッグ＆ドロップ、<br>または「画像/PDFを追加」から選択</p>';
                 }
@@ -6915,7 +6985,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             }
             await dbOp('steps', 'readwrite', s => s.put(step));
         } else {
-            alert('画像またはPDFファイルを選択してください。');
+            appAlert('画像またはPDFファイルを選択してください。');
             return;
         }
 
@@ -6987,7 +7057,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await updateStorageMeter();
                 }
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         }, { passive: false });
 
@@ -7021,7 +7091,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await processIncomingFile(pastedFile, currentStep, mediaCol, triggerReRender);
                 }
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
 
@@ -7052,7 +7122,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const file = e.dataTransfer.files && e.dataTransfer.files[0];
                 if (!file) return;
                 if (!file.type.includes('pdf') && !file.type.startsWith('image/')) {
-                    alert('画像またはPDFファイルをドロップしてください。');
+                    appAlert('画像またはPDFファイルをドロップしてください。');
                     return;
                 }
                 
@@ -7066,7 +7136,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await processIncomingFile(file, currentStep, mediaCol, triggerReRender);
                 }
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
 
@@ -7104,7 +7174,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (action === 'stamp') await processIncomingStamp(file, step, mediaCol, reRenderCallback);
                 else await processIncomingFile(file, step, mediaCol, reRenderCallback);
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
                 reRenderCallback();
             }
         });
@@ -7411,7 +7481,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await updateStorageMeter();
                 showToast('画像・図形をすべて削除しました（Ctrl+Zで元に戻せます）');
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
         toolbar.appendChild(delFileBtn);
@@ -7470,7 +7540,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     document.getElementById('sidebar-context-menu').style.display = 'none';
                     loadSidebar();
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             });
             row.appendChild(swatch);
@@ -7485,7 +7555,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 document.getElementById('sidebar-context-menu').style.display = 'none';
                 loadSidebar();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
     }
@@ -7547,7 +7617,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     applyMemoItemColor(wrap, color);
                     menu.style.display = 'none';
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             });
             row.appendChild(swatch); // ★修正: クリアボタンは既にHTML側で先頭にあるため、スウォッチは末尾に追加していけば「クリアが一番左端」になる（タブ色分けと同じ並び）
@@ -7562,7 +7632,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 applyMemoItemColor(wrap, null);
                 menu.style.display = 'none';
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
 
@@ -7676,7 +7746,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             appState.currentStepId = link.targetStepId; 
                             await selectJob(targetJob, targetCat ? targetCat.name : '未分類', true); 
                         } catch (err) {
-                            alert('リンク先への移動に失敗しました: ' + err.message);
+                            appAlert('リンク先への移動に失敗しました: ' + err.message);
                         }
                     };
 
@@ -7694,7 +7764,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 await dbOp('steps', 'readwrite', s => s.put(step));
                                 reRenderCallback();
                             } catch (err) {
-                                alert('操作に失敗しました: ' + err.message);
+                                appAlert('操作に失敗しました: ' + err.message);
                             }
                         });
                     };
@@ -7774,7 +7844,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 await dbOp('steps', 'readwrite', s => s.put(step));
                                 reRenderCallback();
                             } catch (err) {
-                                alert('操作に失敗しました: ' + err.message);
+                                appAlert('操作に失敗しました: ' + err.message);
                             }
                         });
                     };
@@ -7833,7 +7903,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 popup.remove();
                                 reRenderCallback();
                             } catch (err) {
-                                alert('操作に失敗しました: ' + err.message);
+                                appAlert('操作に失敗しました: ' + err.message);
                             }
                         });
                         popup.appendChild(item);
@@ -8064,7 +8134,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         reRenderCallback();
                         await updateStorageMeter();
                     } catch(err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 };
             }
@@ -8132,7 +8202,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await dbOp('steps', 'readwrite', s => s.put(step));
                     reRenderCallback();
                 } catch (err) {
-                    alert('並び替えに失敗しました: ' + err.message);
+                    appAlert('並び替えに失敗しました: ' + err.message);
                 } finally {
                     appState.dragAnnotationLocalId = null;
                 }
@@ -8170,7 +8240,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await dbOp('steps', 'readwrite', s => s.put(step));
                 reRenderCallback();
             } catch(err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         };
         memoCol.appendChild(addSubMemoBtn);
@@ -8236,11 +8306,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     try {
                         const rect = mediaArea.getBoundingClientRect();
                         const blankBlob = await createBlankCanvasBlob(rect.width, rect.height);
-                        if (!blankBlob) { alert('白紙キャンバスの生成に失敗しました。'); return; }
+                        if (!blankBlob) { appAlert('白紙キャンバスの生成に失敗しました。'); return; }
                         await processIncomingFile(blankBlob, step, mediaCol, reRenderCallback);
                         showToast('白紙キャンバスを追加しました');
                     } catch (err) {
-                        alert('白紙キャンバスの追加に失敗しました: ' + err.message);
+                        appAlert('白紙キャンバスの追加に失敗しました: ' + err.message);
                     }
                 });
             }
@@ -8687,7 +8757,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             renderAnnotations(container, step, reRenderCallback);
             showToast(locked ? (changed.length > 1 ? `${changed.length}個ロックしました` : 'ロックしました') : (changed.length > 1 ? `${changed.length}個ロックを解除しました` : 'ロックを解除しました'));
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
     async function setGuideBaseAnnotation(step, ann, on, container, reRenderCallback) {
@@ -8698,7 +8768,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             renderAnnotations(container, step, reRenderCallback);
             showToast(on ? 'スマートガイドの基準にしました' : 'スマートガイドの基準を解除しました');
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
     // 複製・貼り付けでできた図形は、ロック・基準を引き継がない（すぐに置き場所へ動かせるように）
@@ -8869,15 +8939,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const onMouseMove = (moveEvent) => {
                         const nowLocked = isAnnotationEditLocked(step.id);
                         if (nowLocked) { dragController.abort(); return; }
-                        let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
-                        let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
-                        const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy; // ★追加: Shiftで水平・垂直
-                        if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
-                        if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0; // 吸着でずれた方向は戻す
-                        // ★修正: 端点ごとに別々にクランプすると線が伸び縮みしてしまうため、
-                        // 両端点が同時に範囲内へ収まるよう移動量(dx/dy)自体を制限する
-                        if (!lineMoveRange) lineMoveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 見た目の外枠で判定し、1/10が画面内に残るところまで外へ出せる
-                        ({ dx, dy } = clampToMoveRange(lineMoveRange, dx, dy));
+                        // ★変更(v1.30.1): 移動量の計算は共通の関数で（Shiftで水平・垂直→吸着→範囲の制限）。
+                        // 端点ごとに別々にクランプすると線が伸び縮みするため、両端点をまとめて移動量自体を制限する（見た目の外枠の1/10は画面内に残す）
+                        const { dx, dy } = computeDragMoveDelta(moveEvent, startMouseX, startMouseY, rect, sgMover,
+                            () => lineMoveRange || (lineMoveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds)));
                         dragAnn.x1 = startX1 + dx; dragAnn.y1 = startY1 + dy;
                         dragAnn.x2 = startX2 + dx; dragAnn.y2 = startY2 + dy;
                         updateLineView(dragShape, dragAnn, dragH1, dragH2);
@@ -9049,7 +9114,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         try {
                             await dbOp('steps', 'readwrite', s => s.put(step));
                         } catch (err) {
-                            alert('操作に失敗しました: ' + err.message);
+                            appAlert('操作に失敗しました: ' + err.message);
                         }
                     }
                 };
@@ -9091,7 +9156,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             miniToolbar.querySelectorAll('.text-color-swatch').forEach(el => el.classList.remove('selected'));
                             sw.classList.add('selected');
                             pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before, after: { textColor: color } });
-                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                         });
                         miniToolbar.appendChild(sw);
                     });
@@ -9110,7 +9175,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         shape.style.fontSize = `${ann.fontSize * textZoomFactor}px`; // ★修正: ズーム倍率を反映していなかったため、拡大表示中に文字だけ想定と違うサイズになり位置がずれて見えていた
                         sizeInput.value = ann.fontSize;
                         pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before, after: { fontSize: ann.fontSize } });
-                        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                     });
                     miniToolbar.appendChild(minusBtn);
 
@@ -9130,7 +9195,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             ann.fontSize = v;
                             shape.style.fontSize = `${v * textZoomFactor}px`; // ★修正: ズーム倍率を反映していなかったバグを修正
                             pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before: { fontSize: sizeBeforeEdit }, after: { fontSize: v } });
-                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                             sizeBeforeEdit = v;
                         }
                     });
@@ -9146,7 +9211,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         shape.style.fontSize = `${ann.fontSize * textZoomFactor}px`; // ★修正: ズーム倍率を反映していなかったバグを修正
                         sizeInput.value = ann.fontSize;
                         pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before, after: { fontSize: ann.fontSize } });
-                        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                     });
                     miniToolbar.appendChild(plusBtn);
 
@@ -9168,7 +9233,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         shape.style.fontWeight = ann.fontWeight;
                         boldBtn.classList.toggle('active', ann.fontWeight === 'bold');
                         pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before, after: { fontWeight: ann.fontWeight } });
-                        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                     });
                     miniToolbar.appendChild(boldBtn);
 
@@ -9214,7 +9279,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         const after = { vertical: ann.vertical, left: ann.left, top: ann.top };
                         if (ann.boxed) { after.width = ann.width; after.height = ann.height; }
                         pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before, after });
-                        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                     });
                     miniToolbar.appendChild(verticalBtn);
 
@@ -9238,7 +9303,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             miniToolbar.querySelectorAll('.text-bg-swatch').forEach(el => el.classList.remove('selected'));
                             bsw.classList.add('selected');
                             pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before, after: { bgColor: bg } });
-                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                         });
                         miniToolbar.appendChild(bsw);
                     });
@@ -9265,7 +9330,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             shape.style.fontFamily = getTextFontStack(ann);
                             fontBtns.forEach(([k, b]) => b.classList.toggle('active', next === k));
                             pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before, after: { fontFamily: next } });
-                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                         });
                         miniToolbar.appendChild(fb);
                         fontBtns.push([key, fb]);
@@ -9290,7 +9355,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             shape.style.textAlign = key;
                             alignBtns.forEach(([k, b]) => b.classList.toggle('active', k === key));
                             pushUndoAction({ type: 'transform', stepId: step.id, localId: ann.localId, before, after: { textAlign: key } });
-                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                         });
                         miniToolbar.appendChild(ab);
                         alignBtns.push([key, ab]);
@@ -9382,7 +9447,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                         before: { width: startAnnW, height: startAnnH, boxed: wasBoxed },
                                         after: { width: newBoxW, height: newBoxH, boxed: true }
                                     });
-                                    try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                                    try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                                 }, { once: true });
                                 return;
                             }
@@ -9452,13 +9517,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         const onMouseMove = (moveEvent) => {
                             const nowLocked = isAnnotationEditLocked(step.id);
                             if (nowLocked) { dragController.abort(); return; }
-                            let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
-                            let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
-                            const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy; // ★追加: Shiftで水平・垂直
-                            if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
-                            if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0; // 吸着でずれた方向は戻す
-                            if (!moveRange) moveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 回転後の見た目の外枠で判定（1/10は画面内に残す）
-                            const mv = clampToMoveRange(moveRange, dx, dy);
+                            // ★変更(v1.30.1): 移動量の計算は共通の関数で（Shiftで水平・垂直→吸着→回転後の見た目の外枠で範囲の制限。1/10は画面内に残す）
+                            const mv = computeDragMoveDelta(moveEvent, startMouseX, startMouseY, rect, sgMover,
+                                () => moveRange || (moveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds)));
                             const newLeft = startShapeLeft + mv.dx;
                             const newTop = startShapeTop + mv.dy;
                             dragShape.style.left = `${newLeft}%`; dragShape.style.top = `${newTop}%`;
@@ -9490,7 +9551,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 }
                                 await dbOp('steps', 'readwrite', s => s.put(step));
                             } catch (err) {
-                                alert('操作に失敗しました: ' + err.message);
+                                appAlert('操作に失敗しました: ' + err.message);
                             }
                         };
                         document.addEventListener('mousemove', onMouseMove, { signal: dragController.signal });
@@ -9677,7 +9738,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             }
                             await dbOp('steps', 'readwrite', s => s.put(step));
                         } catch (err) {
-                            alert('操作に失敗しました: ' + err.message);
+                            appAlert('操作に失敗しました: ' + err.message);
                         }
                     };
 
@@ -9752,13 +9813,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const onMouseMove = (moveEvent) => {
                         const nowLocked = isAnnotationEditLocked(step.id);
                         if (nowLocked) { dragController.abort(); return; }
-                        let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
-                        let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
-                        const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy; // ★追加: Shiftで水平・垂直
-                        if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
-                        if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0; // 吸着でずれた方向は戻す
-                        if (!moveRange) moveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds); // ★変更: 回転後の見た目の外枠で判定（1/10は画面内に残す）
-                        const mv = clampToMoveRange(moveRange, dx, dy);
+                        // ★変更(v1.30.1): 移動量の計算は共通の関数で（Shiftで水平・垂直→吸着→回転後の見た目の外枠で範囲の制限。1/10は画面内に残す）
+                        const mv = computeDragMoveDelta(moveEvent, startMouseX, startMouseY, rect, sgMover,
+                            () => moveRange || (moveRange = computeAnnotationMoveRange(container, dragAnn, marginBounds)));
                         const newLeft = startShapeLeft + mv.dx;
                         const newTop = startShapeTop + mv.dy;
                         dragShape.style.left = `${newLeft}%`; dragShape.style.top = `${newTop}%`;
@@ -9788,7 +9845,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             }
                             await dbOp('steps', 'readwrite', s => s.put(step));
                         } catch (err) {
-                            alert('操作に失敗しました: ' + err.message);
+                            appAlert('操作に失敗しました: ' + err.message);
                         }
                     };
                     document.addEventListener('mousemove', onMouseMove, { signal: dragController.signal });
@@ -9864,7 +9921,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             }
                             await dbOp('steps', 'readwrite', s => s.put(step));
                         } catch (err) {
-                            alert('操作に失敗しました: ' + err.message);
+                            appAlert('操作に失敗しました: ' + err.message);
                         }
                     };
                     document.addEventListener('mousemove', onResizeMove, { signal: resizeController.signal });
@@ -9920,7 +9977,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ・左上の移動つまみで、表全体を移動（ほかの図形と同じドラッグ移動）。右下のつまみは、表全体の拡大縮小
     function buildTableShapeContent(shape, ann, step, container, isZoomed, isLocked, setEditing, reRenderCallback) {
         let zoom = getAnnotationScale(ann, container); // ★変更: 拡大表示の2倍だけでなく、画像の表示幅（基準の幅との比）に合わせる。表示幅が変わったら、下の_applyScaleで更新する
-        const save = async () => { try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); } };
+        const save = async () => { try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); } };
         let toolbarEl = null; // ミニツールバー（セルを選んでいる間だけ、表の上（上端に近いときは下）に出す）
         // ツールバーの位置を、今の表の位置・高さに合わせる（表の高さが変わったときも、表に重ならないように、呼び直す）
         function positionToolbar() {
@@ -10511,6 +10568,17 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         document.addEventListener('mouseup', () => { ac.abort(); onToggle(); }, { signal: ac.signal });
     }
     const clampToMoveRange = (range, dx, dy) => ({ dx: Math.max(range.dxLo, Math.min(range.dxHi, dx)), dy: Math.max(range.dyLo, Math.min(range.dyHi, dy)) });
+    // ★追加(v1.30.1): 図形を動かすときの移動量(%)の計算を1か所にまとめたもの（通常の図形・文字・線・複数選択の4つのドラッグで共通）。
+    // 順番: マウスの移動量 → Shiftで水平・垂直 → スマートガイドの吸着 → (吸着でずれた方向を戻す) → 動かせる範囲で制限(getRangeがあるとき)
+    function computeDragMoveDelta(moveEvent, startMouseX, startMouseY, rect, sgMover, getRange) {
+        let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
+        let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
+        const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy;
+        if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent));
+        if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0;
+        if (getRange) ({ dx, dy } = clampToMoveRange(getRange(), dx, dy));
+        return { dx, dy };
+    }
 
     function getMarginClampBounds(container, mediaArea) {
         const containerRect = container.getBoundingClientRect();
@@ -10585,7 +10653,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await dbOp('steps', 'readwrite', s => s.put(step));
                 scheduleStorageMeterUpdate();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         };
 
@@ -10885,7 +10953,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         renderAnnotations(container, step, reRenderCallback);
                     }
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             };
             document.addEventListener('mousemove', onDrawMove, { signal: drawController.signal });
@@ -11227,7 +11295,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             dlNode.setAttribute("download", `job_backup_${jobName}_${new Date().toISOString().slice(0,10)}.json`);
             document.body.appendChild(dlNode); dlNode.click(); dlNode.remove();
         } catch(e) {
-            alert('仕事の書き出しエラー: ' + e.message);
+            appAlert('仕事の書き出しエラー: ' + e.message);
         }
     }
 
@@ -11254,7 +11322,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             document.body.appendChild(a); a.click(); a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 5000);
         } catch (err) {
-            alert('ダウンロードに失敗しました: ' + err.message);
+            appAlert('ダウンロードに失敗しました: ' + err.message);
         }
     }
 
@@ -11268,7 +11336,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 window.open(url, '_blank');
                 setTimeout(() => URL.revokeObjectURL(url), 60000);
             } catch (err) {
-                alert('開くのに失敗しました: ' + err.message);
+                appAlert('開くのに失敗しました: ' + err.message);
             }
         } else {
             downloadArchiveDoc(doc);
@@ -11320,7 +11388,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         doc.fileName = newName;
                         await dbOp('archiveDocs', 'readwrite', s => s.put(doc));
                         renderArchiveModal();
-                    } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                    } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                 });
             };
             document.getElementById('archive-doc-ctx-delete').onclick = () => {
@@ -11331,7 +11399,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         await dbOp('archiveDocs', 'readwrite', s => s.delete(doc.id));
                         await updateStorageMeter();
                         renderArchiveModal();
-                    } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                    } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                 });
             };
         });
@@ -11390,7 +11458,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 cat.name = newName;
                                 await dbOp('archiveCategories', 'readwrite', s => s.put(cat));
                                 renderArchiveModal();
-                            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                         });
                     };
                     document.getElementById('archive-cat-ctx-delete').onclick = () => {
@@ -11407,7 +11475,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 }
                                 await dbOp('archiveCategories', 'readwrite', s => s.delete(cat.id));
                                 renderArchiveModal();
-                            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                         });
                     };
                 });
@@ -11438,7 +11506,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             await dbOp('archiveDocs', 'readwrite', s => s.put(doc));
                             renderArchiveModal();
                         }
-                    } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                    } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                 }
             });
 
@@ -11481,7 +11549,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         }));
                         await renderArchiveModal();
                     }
-                } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
             };
             input.addEventListener('blur', finishAdd);
             input.addEventListener('keydown', (e2) => { if (e2.key === 'Enter') input.blur(); if (e2.key === 'Escape') { input.value = ''; input.blur(); } });
@@ -11517,7 +11585,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             await updateStorageMeter();
             await renderArchiveModal();
         } catch (err) {
-            alert('資料の追加に失敗しました: ' + err.message);
+            appAlert('資料の追加に失敗しました: ' + err.message);
         } finally {
             if (btn) { btn.disabled = false; btn.style.opacity = ''; }
         }
@@ -11625,7 +11693,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             // ★追加ここまで
 
         } catch (err) {
-            alert('初期化中にエラーが発生しました: ' + err.message);
+            appAlert('初期化中にエラーが発生しました: ' + err.message);
             // ★追加: 初期化の途中で失敗しても、自動バックアップの状態表示(赤/緑)だけは必ず復元する
             if (!window.__autoBackupInitCalled) { window.__autoBackupInitCalled = true; try { initAutoBackup(); } catch (e2) { /* 無視 */ } }
         }
@@ -11665,7 +11733,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     renderTabs();
                     contextMenu.style.display = 'none';
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             });
             ctxColorRow.appendChild(swatch);
@@ -11683,7 +11751,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 renderTabs();
                 contextMenu.style.display = 'none';
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
 
@@ -11943,7 +12011,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 }
                 contextMenu.style.display = 'none';
             } catch (err) {
-                alert('コピーに失敗しました: ' + err.message);
+                appAlert('コピーに失敗しました: ' + err.message);
             }
         });
 
@@ -11999,7 +12067,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 contextMenu.style.display = 'none';
                 
             } catch (err) {
-                alert('貼り付けに失敗しました: ' + err.message);
+                appAlert('貼り付けに失敗しました: ' + err.message);
             }
         });
         
@@ -12043,7 +12111,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await reloadSteps(deletedIndex - 1);
                     await updateStorageMeter();
                 } catch (err) {
-                    alert('削除に失敗しました: ' + err.message);
+                    appAlert('削除に失敗しました: ' + err.message);
                 }
             });
         });
@@ -12094,7 +12162,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 appState.clipboardSteps = appState.clipboardSteps.filter(Boolean);
                 showToast(`${appState.clipboardSteps.length}個の手順をコピーしました`);
             } catch (err) {
-                alert('コピーに失敗しました: ' + err.message);
+                appAlert('コピーに失敗しました: ' + err.message);
             }
         });
 
@@ -12153,7 +12221,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await reloadSteps(minDeletedIndex - 1);
                     await updateStorageMeter();
                 } catch (err) {
-                    alert('複数削除に失敗しました: ' + err.message);
+                    appAlert('複数削除に失敗しました: ' + err.message);
                 }
             });
         }
@@ -12191,7 +12259,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     if (tabsList) tabsList.scrollLeft = tabsList.scrollWidth;
                 }, 0);
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
 
@@ -12220,7 +12288,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 // 実際に画面に描画された瞬間を知らせてくれるイベントはブラウザには存在しないため）
                 dlNode.click(); dlNode.remove();
             } catch(e) {
-                alert('書出エラー: ' + e.message);
+                appAlert('書出エラー: ' + e.message);
             } finally {
                 hideStatusPopup();
             }
@@ -12421,7 +12489,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         
                         await reindexAll();
                         await updateStorageMeter();
-                        alert(`仕事「${data.job.name}」の上書きマージが完了しました。${preRestoreNoteSingle ? '\n\n' + preRestoreNoteSingle : ''}`);
+                        await appAlert(`仕事「${data.job.name}」の上書きマージが完了しました。${preRestoreNoteSingle ? '\n\n' + preRestoreNoteSingle : ''}`);
                         location.reload();
                         return;
                     }
@@ -12431,9 +12499,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     }
                     
                     showImportModal(data);
-                } catch (err) { alert('読み込み失敗: ' + err.message); } finally { event.target.value = ''; }
+                } catch (err) { appAlert('読み込み失敗: ' + err.message); } finally { event.target.value = ''; }
             };
-            reader.onerror = () => { alert('ファイルの読み込み中にエラーが発生しました。'); event.target.value = ''; };
+            reader.onerror = () => { appAlert('ファイルの読み込み中にエラーが発生しました。'); event.target.value = ''; };
             reader.readAsText(file);
         });
 
@@ -12527,7 +12595,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const willImportCalendar = hasCalendarData && checkCalendar.checked; // ★追加
                 const willImportArchive = hasArchiveData && checkArchive.checked; // ★追加
                 if (selectedJobIds.length === 0 && !willImportCalendar && !willImportArchive) {
-                    return alert('インポートする仕事、カレンダー・TODOのデータ、または資料庫のデータを選択してください.');
+                    return appAlert('インポートする仕事、カレンダー・TODOのデータ、または資料庫のデータを選択してください.');
                 }
 
                 const btnRect = btnExecute.getBoundingClientRect();
@@ -12642,6 +12710,15 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 todoTags = { ...todoTags, ...importedTags };
                                 await saveTodoTags();
                             }
+                            // ★追加(v1.32.0): ゴミ箱を取り込む（同じものは重ねない。7日を過ぎたものは取り込まない）
+                            if (Array.isArray(backupData.calendarTrash) && backupData.calendarTrash.length > 0) {
+                                const validTrash = backupData.calendarTrash.filter(e => e && typeof e.id === 'string' && (e.kind === 'todo' || e.kind === 'note') && e.data && typeof e.deletedAt === 'number');
+                                const known = new Set(calendarTrash.map(e => e.id));
+                                validTrash.forEach(e => { if (!known.has(e.id)) calendarTrash.push(e); });
+                                purgeExpiredTrash();
+                                await saveCalendarTrash();
+                                updateTrashButtons();
+                            }
                             // ★追加: 祝日の修正を、今の修正に追加する（同じ日付はバックアップの内容を優先）。取り込んだTODOを含め、日付を正しく直す
                             if (hasImportedHolidayData) {
                                 holidayOverrides = { ...holidayOverrides, ...importedHolidayOverrides };
@@ -12664,10 +12741,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         }
 
                         await reindexAll(); await updateStorageMeter();
-                        alert('インポートが完了しました。' + (preRestoreNote ? '\n\n' + preRestoreNote : '')); 
+                        await appAlert('インポートが完了しました。' + (preRestoreNote ? '\n\n' + preRestoreNote : '')); // ★変更: 読んでから再読み込みする
                         location.reload();
                     } catch (err) {
-                        alert('インポート失敗: ' + err.message);
+                        appAlert('インポート失敗: ' + err.message);
                         btnExecute.textContent = '選択した仕事をインポート'; btnExecute.disabled = false;
                     }
                 }, false, () => {
@@ -12692,13 +12769,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             loadSidebar();
                         }
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 };
                 input.addEventListener('blur', finishAdd);
                 input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = ''; input.blur(); } });
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
 
@@ -13494,11 +13571,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const onMove = (moveEvent) => {
             const nowLocked = isAnnotationEditLocked(step.id);
             if (nowLocked) { dragController.abort(); return; }
-            let dx = ((moveEvent.clientX - startMouseX) / rect.width) * 100;
-            let dy = ((moveEvent.clientY - startMouseY) / rect.height) * 100;
-            const axis = applyMoveAxisLock(dx, dy, moveEvent, rect); dx = axis.dx; dy = axis.dy; // ★追加: Shiftで水平・垂直
-            if (sgMover) ({ dx, dy } = sgMover.snap(dx, dy, moveEvent)); // ★追加: スマートガイドの吸着
-            if (axis.lock === 'x') dy = 0; else if (axis.lock === 'y') dx = 0; // 吸着でずれた方向は戻す
+            // ★変更(v1.30.1): 移動量の計算は共通の関数で（Shiftで水平・垂直→吸着）。範囲の制限は、この下で選択全体まとめて行う
+            let { dx, dy } = computeDragMoveDelta(moveEvent, startMouseX, startMouseY, rect, sgMover, null);
             // ★修正: 図形ごとに個別クランプすると選択図形どうしの相対位置が崩れるため、
             // 選択中の全図形(の代表点)が同時に範囲内へ収まるよう移動量(dx/dy)自体を制限する
             // ★変更: 図形ごとに、回転後の見た目の外枠の1/10が画面内に残る範囲を求め、その重なりで制限する
@@ -13545,7 +13619,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await dbOp('steps', 'readwrite', s => s.put(step));
                 }
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         };
 
@@ -13609,7 +13683,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await dbOp('steps', 'readwrite', s => s.put(step));
                 }
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         };
 
@@ -13722,7 +13796,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         renderAnnotations(container, step, reRenderCallback);
         const memoCol = document.querySelector('.memo-column');
         if (memoCol) renderMemosArea(memoCol, step, reRenderCallback);
-        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+        try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
     }
 
     // ★追加: 複数選択(グループ)のCtrl+ドラッグ複製。以前は同じ処理が3箇所に重複していたため共通化した。
@@ -13859,7 +13933,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 // ★追加: リサイズ後、枠の位置・サイズがずれないよう作り直す
                 showGroupBoundingBox(container, step, reRenderCallback, groupId);
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         };
 
@@ -13936,7 +14010,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await dbOp('steps', 'readwrite', s => s.put(step));
                 }
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         };
 
@@ -14385,7 +14459,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // はみ出しが無ければ今まで通り、画像そのままのサイズで統合する（無駄にサイズが大きくならないようにするため）
     async function mergeAnnotationsIntoBackground(step, container, reRenderCallback, targetAnns) {
         const beforeBlob = step.fileBlob || step.imageBlob;
-        if (!beforeBlob) { alert('背景画像がありません。'); return; }
+        if (!beforeBlob) { appAlert('背景画像がありません。'); return; }
         // ★追加: ロック中の図形は背景に統合しない（統合すると図形が消えるため、削除と同じ扱い）
         const lockedInMerge = (targetAnns || []).filter(a => a.locked).length;
         targetAnns = (targetAnns || []).filter(a => !a.locked);
@@ -14396,7 +14470,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         // ズーム倍率を打ち消せば正しく焼き込めるため、実行できるようにした(下のscale算出を参照)。
         // 集中モードは画面レイアウトが大きく変わるため従来通り実行不可のままとする
         if (document.body.classList.contains('is-focus-mode')) {
-            alert('集中モード中は背景に統合できません。通常表示に戻してから実行してください。');
+            appAlert('集中モード中は背景に統合できません。通常表示に戻してから実行してください。');
             return;
         }
         const mergeZoomFactor = (appState.zoomState[step.id] && appState.zoomState[step.id].isZoomed) ? 2 : 1;
@@ -14538,7 +14612,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             await updateStorageMeter();
             showToast(orderedTargets.length > 1 ? `${orderedTargets.length}件を背景に統合しました` : '背景に統合しました');
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -14578,7 +14652,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (memoCol) renderMemosArea(memoCol, step, reRenderCallback);
             await updateStorageMeter();
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -14696,7 +14770,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const firstEl = container.querySelector(`.shape[data-local-id="${clonedList[0].localId}"]`);
                 if (firstEl) firstEl.focus();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         })();
     }
@@ -14719,7 +14793,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             await dbOp('steps', 'readwrite', s => s.put(step));
             renderAnnotations(container, step, reRenderCallback);
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -14842,7 +14916,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     showGroupBoundingBox(container, step, reRenderCallback, newGroupId);
                     showToast('グループ化しました');
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             };
         } else {
@@ -14863,7 +14937,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     hideGroupBoundingBox(container);
                     showToast('グループを解除しました');
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             };
         } else {
@@ -15021,7 +15095,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             else if (subActions.length > 1) pushUndoAction({ type: 'batch', stepId: step.id, actions: subActions });
             if (subActions.length > 0) await dbOp('steps', 'readwrite', s => s.put(step));
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -15178,7 +15252,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             });
             if (subActions.length === 1) pushUndoAction(subActions[0]);
             else if (subActions.length > 1) pushUndoAction({ type: 'batch', stepId: step.id, actions: subActions });
-            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         };
 
         ['#ffffff', '#000000', '#ff0000'].forEach(color => {
@@ -15217,7 +15291,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (subActions.length === 1) pushUndoAction(subActions[0]);
             else if (subActions.length > 1) pushUndoAction({ type: 'batch', stepId: step.id, actions: subActions });
             sizeLabel.textContent = `${selectedAnns[0].fontSize || 16}pt`;
-            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         });
         miniToolbar.appendChild(minusBtn);
 
@@ -15244,7 +15318,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (subActions.length === 1) pushUndoAction(subActions[0]);
             else if (subActions.length > 1) pushUndoAction({ type: 'batch', stepId: step.id, actions: subActions });
             sizeLabel.textContent = `${selectedAnns[0].fontSize || 16}pt`;
-            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         });
         miniToolbar.appendChild(plusBtn);
 
@@ -15273,7 +15347,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (subActions.length === 1) pushUndoAction(subActions[0]);
             else if (subActions.length > 1) pushUndoAction({ type: 'batch', stepId: step.id, actions: subActions });
             boldBtn.classList.toggle('active', makeBold);
-            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         });
         miniToolbar.appendChild(boldBtn);
 
@@ -15525,7 +15599,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (subActions.length === 1) pushUndoAction(subActions[0]);
             else if (subActions.length > 1) pushUndoAction({ type: 'batch', stepId: step.id, actions: subActions });
             if (subActions.length > 0) {
-                try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
             }
         };
 
@@ -15653,7 +15727,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     before: beforeState,
                     after: { imageBlob: blob, hankoName: newName, hankoShape: newShape }
                 });
-                try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
             };
 
             popup.querySelectorAll('#hanko-edit-name-row .hanko-option-btn').forEach(btn => {
@@ -15783,7 +15857,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     before: { width: beforeWidth, height: beforeHeight },
                     after: { width: ann.width, height: ann.height }
                 });
-                try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                try { await dbOp('steps', 'readwrite', s => s.put(step)); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
             }
         };
 
@@ -16036,7 +16110,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         loadSidebar(); // サイドバーの容量表示も更新
                         showToast("画質変換が完了しました");
                     } catch (err) {
-                        alert("画質変換に失敗しました: " + err.message);
+                        appAlert("画質変換に失敗しました: " + err.message);
                     }
                 },
                 "変換する"
@@ -16136,7 +16210,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             const savedMB = (totalSavedBytes / (1024 * 1024)).toFixed(2);
             showToast(`✅ 一括軽量化が完了しました！ (${convertedCount}件の手順を最適化 / 計 -${savedMB}MB 削減)`);
         } catch (err) {
-            alert("一括軽量化中にエラーが発生しました: " + err.message);
+            appAlert("一括軽量化中にエラーが発生しました: " + err.message);
         }
     }
 
@@ -16742,7 +16816,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 note.completedAt = cb.checked ? Date.now() : null;
                 if (cb.checked) playTodoCompleteAnimation(cb);
                 await afterChange();
-            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         });
         const textGroup = document.createElement('div');
         textGroup.style.cssText = 'flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;';
@@ -16750,7 +16824,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         label.textContent = note.text;
         label.style.cssText = `font-size:13px; min-width:0; word-break:break-all; ${note.done ? 'color:#999; text-decoration:line-through;' : ''}`;
         const memoPencil = buildEditPencilButton(label, () => note.text, async (newVal) => {
-            try { note.text = newVal.slice(0, 200); await afterChange(); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            try { note.text = newVal.slice(0, 200); await afterChange(); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         });
         const periodLabel = document.createElement('span');
         periodLabel.textContent = `期間: ${formatMemoPeriod(note)}`;
@@ -16759,7 +16833,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         periodLabel.addEventListener('click', () => {
             openMemoPeriodPopup(periodLabel, note.startDate, note.endDate === note.startDate ? '' : note.endDate, async (sv, ev) => {
                 note.startDate = sv; note.endDate = ev;
-                try { await afterChange(); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                try { await afterChange(); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
             }, false);
         });
         textGroup.appendChild(label); textGroup.appendChild(periodLabel);
@@ -16769,7 +16843,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         del.setAttribute('aria-label', 'メモを削除');
         del.style.cssText = 'background:none; border:none; cursor:pointer; color:#999; flex-shrink:0;';
         del.addEventListener('click', async () => {
-            try { await trashItem('note', note); calendarNotes = calendarNotes.filter(n => n.id !== note.id); await afterChange(); } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            try { await trashItem('note', note); calendarNotes = calendarNotes.filter(n => n.id !== note.id); await afterChange(); } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         });
         row.appendChild(cb); row.appendChild(textGroup); row.appendChild(memoPencil); row.appendChild(del);
         return row;
@@ -16820,7 +16894,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 calendarNotes.push({ id: generateId(), text: text.slice(0, 200), startDate, endDate, createdAt: Date.now() });
                 textInput.value = ''; pendingStart = ''; pendingEnd = ''; updatePeriodBtn();
                 await afterMemoChange();
-            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         };
         addBtn.addEventListener('click', addMemo);
         textInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMemo(); } });
@@ -16885,10 +16959,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     async function saveCalendarTrash() {
         await dbOp('appSettings', 'readwrite', st => st.put({ key: 'calendarTrash', value: calendarTrash }));
     }
-    function purgeExpiredTrash() { // 今日より前に削除したものを取り除く。取り除いたらtrueを返す
-        const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+    const CALENDAR_TRASH_KEEP_DAYS = 7; // ★変更(v1.32.0): ゴミ箱は、削除してから7日間残す（以前は削除した日の24時まで）
+    function purgeExpiredTrash() { // 削除してから7日を過ぎたものを取り除く。取り除いたらtrueを返す
+        const cutoff = Date.now() - CALENDAR_TRASH_KEEP_DAYS * 24 * 60 * 60 * 1000;
         const before = calendarTrash.length;
-        calendarTrash = calendarTrash.filter(e => e.deletedAt >= startOfToday.getTime());
+        calendarTrash = calendarTrash.filter(e => e.deletedAt >= cutoff);
         return calendarTrash.length !== before;
     }
     async function trashItem(kind, data) { // TODO・メモをゴミ箱へ移す（元の場所からの削除は、呼び出し側で行う）
@@ -16903,7 +16978,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         ['calendar-todo-tab-trash', 'quick-todo-tab-trash'].forEach(id => {
             const el = document.getElementById(id);
             if (!el) return;
-            el.title = calendarTrash.length > 0 ? `ゴミ箱（今日削除したもの: ${calendarTrash.length}件）` : 'ゴミ箱（今日削除したものが入ります）';
+            el.title = calendarTrash.length > 0 ? `ゴミ箱（7日以内に削除したもの: ${calendarTrash.length}件）` : 'ゴミ箱（削除したものが7日間入ります）';
             const cnt = el.querySelector('.trash-count');
             if (cnt) cnt.textContent = calendarTrash.length > 0 ? String(calendarTrash.length) : '';
         });
@@ -16938,7 +17013,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const head = document.createElement('div');
         head.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 2px 8px;';
         const note = document.createElement('span');
-        note.textContent = '今日削除したものが入ります。日付が変わると、完全に削除されます。';
+        note.textContent = '削除したものが7日間入ります。7日を過ぎると、完全に削除されます。';
         note.style.cssText = 'font-size:11px; color:#888; line-height:1.5;';
         head.appendChild(note);
         if (calendarTrash.length > 0) {
@@ -16971,12 +17046,12 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             text.style.cssText = 'flex:1; min-width:0; font-size:13px; word-break:break-all;';
             const time = document.createElement('span');
             const d = new Date(e.deletedAt);
-            time.textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}に削除`;
+            time.textContent = `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}に削除`; // ★変更: 7日間残るので、日付も出す
             time.style.cssText = 'flex:0 0 auto; font-size:11px; color:#999;';
             const restore = document.createElement('button');
             restore.type = 'button'; restore.textContent = '元に戻す'; restore.className = 'popup-btn primary';
             restore.style.cssText = 'padding:2px 10px; font-size:11px; flex:0 0 auto;';
-            restore.addEventListener('click', async () => { try { await restoreTrashEntry(e.id); } catch (err) { alert('操作に失敗しました: ' + err.message); } });
+            restore.addEventListener('click', async () => { try { await restoreTrashEntry(e.id); } catch (err) { appAlert('操作に失敗しました: ' + err.message); } });
             row.appendChild(chip); row.appendChild(text); row.appendChild(time); row.appendChild(restore);
             listEl.appendChild(row);
         });
@@ -17821,7 +17896,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     const s = new Date(onetimeStartInput.value + 'T00:00:00').getTime();
                     const e = new Date(onetimeEndInput.value + 'T23:59:59').getTime();
                     if (s > e) {
-                        alert('終了日は開始日以降にしてください');
+                        appAlert('終了日は開始日以降にしてください');
                         return;
                     }
                     periodStart = s;
@@ -18366,7 +18441,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         const changed = await applyHolidayOverrideChange(key, null);
                         msg.textContent = `修正を削除しました。${changed > 0 ? `${changed}件のTODOの日付を自動で直しました。` : ''}`;
                         renderList(); updateInfo();
-                    } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                    } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                 });
                 row.appendChild(dateEl); row.appendChild(what); row.appendChild(baseEl); row.appendChild(delBtn);
                 list.appendChild(row);
@@ -18393,7 +18468,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 msg.textContent = `修正を保存しました。${changed > 0 ? `${changed}件のTODOの日付を自動で直しました。` : ''}`;
                 nameInput.value = '';
                 renderList(); updateInfo();
-            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         };
         addBtn.addEventListener('click', addOverride);
         nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addOverride(); } });
@@ -18574,7 +18649,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (typeof renderQuickTodoListPopup === 'function') renderQuickTodoListPopup(); // フローティング側の一覧も更新する
                 await refreshInPlace();
                 setTimeout(() => { const again = document.querySelector('.calendar-day-detail-popup input[data-day-add-todo]'); if (again) again.focus(); }, 0);
-            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         };
         todoAddBtn.addEventListener('click', addTodoForDay);
         todoInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTodoForDay(); } });
@@ -18617,7 +18692,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await saveCalendarNotes();
                 await refreshInPlace();
                 setTimeout(() => { const again = document.querySelector('.calendar-day-detail-popup input[data-day-add-note]'); if (again) again.focus(); }, 0);
-            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         };
         memoAddBtn.addEventListener('click', addNoteForDay);
         memoInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addNoteForDay(); } });
@@ -18645,7 +18720,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 const changed = await applyHolidayOverrideChange(holidayKey, value);
                 calendarDetailFlash = `${message}${changed > 0 ? `${changed}件のTODOの日付を自動で直しました。` : ''}`;
                 await refreshInPlace();
-            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
         };
         const addHolidayBtn = (label, handler, primary) => {
             const b = document.createElement('button');
@@ -18756,7 +18831,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     if (calendarViewMode === 'monthly') renderCalendarMonthView();
                     showToast('旧連動のデータを整理しました');
                 } catch (err) {
-                    alert('整理に失敗しました: ' + err.message);
+                    appAlert('整理に失敗しました: ' + err.message);
                 }
             }, '整理する');
         } catch (err) {
@@ -18776,7 +18851,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             await dbOp('calendarEntries', 'readwrite', s => s.put(entry));
             showToast(`「${job.name}」をカレンダーに登録しました`);
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -18822,7 +18897,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             await dbOp('calendarEntries', 'readwrite', s => s.put(entry));
             renderCalendarMatrix();
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -18931,7 +19006,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         }
                         renderCalendarMatrix();
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 });
 
@@ -18973,7 +19048,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             }
                             renderCalendarMatrix();
                         } catch (err) {
-                            alert('操作に失敗しました: ' + err.message);
+                            appAlert('操作に失敗しました: ' + err.message);
                         }
                     });
                 });
@@ -19012,7 +19087,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 }
                                 renderCalendarMatrix();
                             } catch (err) {
-                                alert('操作に失敗しました: ' + err.message);
+                                appAlert('操作に失敗しました: ' + err.message);
                             }
                         });
                     };
@@ -19037,7 +19112,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 }
                                 renderCalendarMatrix();
                             } catch (err) {
-                                alert('操作に失敗しました: ' + err.message);
+                                appAlert('操作に失敗しました: ' + err.message);
                             }
                         });
                     };
@@ -19079,7 +19154,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 summaryEl.style.display = prevMissingCount > 0 ? 'inline-block' : 'none';
             }
         } catch (err) {
-            alert('カレンダーの読み込みに失敗しました: ' + err.message);
+            appAlert('カレンダーの読み込みに失敗しました: ' + err.message);
         }
     }
 
@@ -19173,7 +19248,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         saveBtn.style.cssText = 'border:1px solid #0d6efd; background:#0d6efd; color:white; border-radius:4px; padding:5px 18px; font-size:12px; cursor:pointer;';
         saveBtn.addEventListener('click', async () => {
             const picked = monthNumbers.filter(n => boxes[n].checked).sort((a, b) => a - b);
-            if (picked.length === 0) { alert('実施する月を1つ以上選んでください'); return; }
+            if (picked.length === 0) { appAlert('実施する月を1つ以上選んでください'); return; }
             try {
                 if (picked.length === 12) delete entry.activeMonths; else entry.activeMonths = picked;
                 if (endSelect.value) entry.endKey = endSelect.value; else delete entry.endKey;
@@ -19182,7 +19257,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 renderCalendarMatrix();
                 showToast('実施月・終了月を保存しました');
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
         btnRow.appendChild(cancelBtn);
@@ -19614,7 +19689,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 grid.appendChild(weekRow);
             }
         } catch (err) {
-            alert('月カレンダーの読み込みに失敗しました: ' + err.message);
+            appAlert('月カレンダーの読み込みに失敗しました: ' + err.message);
         }
     }
 
@@ -19810,7 +19885,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             closeSidebar();
             await selectJob(job, cat ? cat.name : '');
         } catch (err) {
-            alert('操作に失敗しました: ' + err.message);
+            appAlert('操作に失敗しました: ' + err.message);
         }
     }
 
@@ -19879,7 +19954,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         todo.done = false; todo.completedAt = null;
                         await dbOp('calendarTodos', 'readwrite', s => s.put(todo));
                         await onChanged();
-                    } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                    } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                 }, '取り消す');
                 return;
             }
@@ -19893,7 +19968,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 }
                 await onChanged();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
         const textGroup = document.createElement('span');
@@ -19918,7 +19993,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await dbOp('calendarTodos', 'readwrite', s => s.put(todo));
                     await onChanged();
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             }, dateIcon, todo.scheduledAt || Date.now());
         });
@@ -19955,7 +20030,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             todo.completedAt = ms;
                             await dbOp('calendarTodos', 'readwrite', st => st.put(todo));
                             await onChanged();
-                        } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                        } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                     });
                     info.addEventListener('click', () => { if (pk.showPicker) { try { pk.showPicker(); return; } catch (e) {} } pk.focus(); pk.click(); });
                     dateRow.appendChild(pk);
@@ -19972,7 +20047,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 label.textContent = newVal;
                 await onChanged();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
         const del = document.createElement('button');
@@ -19986,7 +20061,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await dbOp('calendarTodos', 'readwrite', s => s.delete(todo.id));
                 await onChanged();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
         row.appendChild(cb); row.appendChild(textGroup); row.appendChild(pencil); row.appendChild(del);
@@ -20024,7 +20099,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     await dbOp('calendarEntries', 'readwrite', s => s.put(entry));
                     await onChanged();
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             }, '取り消す');
         });
@@ -20054,7 +20129,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await dbOp('calendarEntries', 'readwrite', s => s.put(entry));
                 await onChanged();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
         doneLabel.addEventListener('click', () => {
@@ -20071,7 +20146,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 await dbOp('calendarEntries', 'readwrite', s => s.put(entry));
                 await onChanged();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         });
         row.appendChild(cb); row.appendChild(textGroup); row.appendChild(pencil);
@@ -20123,7 +20198,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 (doneGrouper ? doneGrouper.containerFor(todo) : list).appendChild(row); // 完了タブは月ごとの見出しの中へ入れる
             });
         } catch (err) {
-            alert('TODOの読み込みに失敗しました: ' + err.message);
+            appAlert('TODOの読み込みに失敗しました: ' + err.message);
         }
     }
 
@@ -20236,7 +20311,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 addEntryInput.value = '';
                 renderCalendarMatrix();
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         };
         if (btnAddEntryConfirm) btnAddEntryConfirm.addEventListener('click', confirmAddEntry);
@@ -20270,7 +20345,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 updateCalendarBadge();
                 if (calendarViewMode === 'monthly') renderCalendarMonthView(); // ★追加: 月カレンダー表示中はその場で反映する
             } catch (err) {
-                alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message);
             }
         };
         if (btnTodoAdd) btnTodoAdd.addEventListener('click', confirmAddTodo);
@@ -20582,7 +20657,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const tabTrash = document.createElement('span');
         tabTrash.id = 'quick-todo-tab-trash';
         tabTrash.className = 'calendar-todo-tab';
-        tabTrash.title = 'ゴミ箱（今日削除したものが入ります）';
+        tabTrash.title = 'ゴミ箱（削除したものが7日間入ります）';
         tabTrash.style.cssText = 'font-size:13px; font-weight:bold; cursor:pointer; padding-bottom:2px; color:#999; display:inline-flex; align-items:center; gap:2px; margin-left:auto;';
         tabTrash.innerHTML = '<svg class="app-icon" viewBox="0 0 24 24" style="margin:0; width:15px; height:15px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg><span class="trash-count" style="font-size:10px;"></span>';
         tabTrash.addEventListener('click', async () => {
@@ -20702,7 +20777,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 renderCalendarTodos();
                                 updateCalendarBadge();
                                 if (calendarViewMode === 'monthly') renderCalendarMonthView();
-                            } catch (err) { alert('操作に失敗しました: ' + err.message); }
+                            } catch (err) { appAlert('操作に失敗しました: ' + err.message); }
                         }, '取り消す');
                         return;
                     }
@@ -20720,7 +20795,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         updateCalendarBadge();
                         if (calendarViewMode === 'monthly') renderCalendarMonthView();
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 });
                 row.appendChild(cb);
@@ -20745,7 +20820,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             renderCalendarTodos();
                             if (calendarViewMode === 'monthly') renderCalendarMonthView();
                         } catch (err) {
-                            alert('操作に失敗しました: ' + err.message);
+                            appAlert('操作に失敗しました: ' + err.message);
                         }
                     }, dateIcon, todo.scheduledAt || Date.now());
                 });
@@ -20787,7 +20862,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             renderCalendarTodos();
                             if (calendarViewMode === 'monthly') renderCalendarMonthView();
                         } catch (err) {
-                            alert('操作に失敗しました: ' + err.message);
+                            appAlert('操作に失敗しました: ' + err.message);
                         }
                     });
                     const editInput = label.nextSibling; // enableInlineEditが作った入力欄。編集が終わったら鉛筆ボタンを元に戻す
@@ -20809,7 +20884,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         updateCalendarBadge();
                         if (calendarViewMode === 'monthly') renderCalendarMonthView();
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                 });
                 row.appendChild(del);
@@ -20817,7 +20892,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 (doneGrouper ? doneGrouper.containerFor(todo) : listEl).appendChild(row); // ★変更: 完了タブは月ごとの見出しの中へ入れる
             });
         } catch (err) {
-            alert('TODOの読み込みに失敗しました: ' + err.message);
+            appAlert('TODOの読み込みに失敗しました: ' + err.message);
         }
     }
 
@@ -20893,7 +20968,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: PiPウィンドウの表示・非表示を切り替える
     async function togglePipTodoWidget() {
         if (!isPipSupported()) {
-            alert('お使いのブラウザはこの機能に対応していません。Chrome または Edge の比較的新しいバージョンでご利用いただけます。');
+            appAlert('お使いのブラウザはこの機能に対応していません。Chrome または Edge の比較的新しいバージョンでご利用いただけます。');
             return;
         }
         if (activePipWindow && !activePipWindow.closed) {
@@ -20924,7 +20999,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         } catch (err) {
             // ユーザーがブラウザの許可ダイアログでキャンセルした場合等もここに来るため、エラー表示は控えめにする
             if (err && err.name !== 'NotAllowedError') {
-                alert('表示に失敗しました: ' + err.message);
+                appAlert('表示に失敗しました: ' + err.message);
             }
         }
     }
@@ -20969,7 +21044,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 updateCalendarBadge();
                 if (calendarViewMode === 'monthly') renderCalendarMonthView();
             } catch (err) {
-                pipWindow.alert('操作に失敗しました: ' + err.message);
+                appAlert('操作に失敗しました: ' + err.message, pipWindow); // ★変更: 小窓の中に、アプリの見た目で出す
             }
         });
 
@@ -21229,7 +21304,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         refreshCalendarViews();
                         showToast('メモに追加しました');
                     } catch (err) {
-                        alert('操作に失敗しました: ' + err.message);
+                        appAlert('操作に失敗しました: ' + err.message);
                     }
                     return;
                 }
@@ -21265,7 +21340,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     }
                     showToast('TODOに追加しました');
                 } catch (err) {
-                    alert('操作に失敗しました: ' + err.message);
+                    appAlert('操作に失敗しました: ' + err.message);
                 }
             });
         }

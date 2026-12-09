@@ -189,7 +189,7 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.11.0';
+const PHONE_VERSION = '1.12.0';
 const PHONE_RELEASE = '2026-12-09';
 // TODOの帯の色（PC版と同じ。既定=青。他の5色は仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
 const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
@@ -1795,7 +1795,7 @@ async function syncRequest(items) {
   } catch (e) { throw new Error(e && e.name === 'AbortError' ? '通信がタイムアウトしました' : '通信できません（オフラインかもしれません）'); }
   finally { clearTimeout(timer); }
   let json; try { json = JSON.parse(text); } catch (e) { throw new Error('サーバーから想定外の返事です（GASの公開設定が「全員」か確認してください）'); }
-  if (!json.ok) { if (json.error === 'auth') throw new Error('合言葉が違います（別の合言葉で設定済みのサーバーです）'); throw new Error('サーバーのエラー: ' + json.error); }
+  if (!json.ok) { if (json.error === 'auth') throw new Error('合言葉が違います（別の合言葉で設定済みのサーバーです。忘れた場合は、同期の設定の「合言葉を忘れたときは」を見てください）'); throw new Error('サーバーのエラー: ' + json.error); }
   return json;
 }
 async function syncNow() {
@@ -1891,6 +1891,12 @@ window.addEventListener('online', () => { if (S.cfg) syncNow(); });
 
 // ---- 同期の設定画面 ----
 let sheetRefresh = null;
+// 合言葉を忘れたときの復旧手順（同期の画面に、開いて読める形で出す。PC版と同じ内容）
+const SYNC_PASSPHRASE_RECOVERY_STEPS = ["この端末のデータは消えません。サーバーのデータを空にして、新しい合言葉で作り直します。", "1. 念のため、PCで手動バックアップ(💾)を取ります。", "2. 同期に使っているGoogleスプレッドシートを開き、「items」シートの2行目から下を、すべて削除します。（暗号化されていて、誰にも読めないデータです）", "3. 同じスプレッドシートの「拡張機能」→「Apps Script」→ 左の歯車「プロジェクトの設定」→「スクリプト プロパティ」で、「AUTH_HASH」だけを削除します。「VER」は消しません。（再デプロイは不要です）", "4. データがいちばん揃っている端末(ふつうはPC)で、「接続先・合言葉を変更」から、同じURLと新しい合言葉を入れて「保存して同期を始める」を押します。この端末のデータがサーバーに送られます。", "5. ほかの端末(スマホなど)でも、「接続先・合言葉を変更」から、同じURLと同じ新しい合言葉を入れます。"];
+function syncRecoveryDetails() {
+  return h('details', { class: 'card', style: 'margin-top:10px' }, h('summary', { style: 'cursor:pointer; font-weight:bold; color:var(--accent)' }, '合言葉を忘れたときは'),
+    SYNC_PASSPHRASE_RECOVERY_STEPS.map((x, i) => h('div', { style: 'margin-top:6px; font-size:13px;' + (i === 0 ? ' color:var(--sub);' : '') }, x)));
+}
 function openSyncSheet() {
   const build = (sh) => {
     sh.append(sheetHead('同期の設定'));
@@ -1908,7 +1914,8 @@ function openSyncSheet() {
                 h('button', { class: 'btn danger', onclick: async () => { clearInterval(syncTimerId); clearTimeout(syncDebounceId); S.cfg = null; aesKey = null; S.sync = { since: 0, pushed: {} }; await flushState(); setStatus('off', '未設定'); openSheetKeep(build); } }, '解除する'))));
           } }, '同期を解除'),
           h('button', { class: 'btn', onclick: () => setupForm(true) }, '接続先・合言葉を変更'),
-          h('button', { class: 'btn primary', onclick: async (e) => { e.target.disabled = true; await syncNow(); e.target.disabled = false; } }, '今すぐ同期')));
+          h('button', { class: 'btn primary', onclick: async (e) => { e.target.disabled = true; await syncNow(); e.target.disabled = false; } }, '今すぐ同期')),
+        syncRecoveryDetails());
     } else {
       sh.append(h('div', { class: 'card' }, 'PCのGomi Jobnaviと、カレンダー・TODO・メモを同期します。データは端末で暗号化してから、Googleのスプレッドシートに預けます。'), statusLine,
         h('div', { style: 'display:flex; justify-content:flex-end;' }, h('button', { class: 'btn primary', onclick: () => setupForm(false) }, '設定する')));
@@ -1935,7 +1942,7 @@ function openSyncSheet() {
       } catch (e) { msg.textContent = '設定できませんでした: ' + (e && e.message || e); go.disabled = false; go.textContent = '保存して同期を始める'; }
     } }, '保存して同期を始める');
     sh.append(h('label', { class: 'f' }, 'GASのウェブアプリのURL', url), h('label', { class: 'f', style: 'margin-top:8px' }, '合言葉（8文字以上。PCと同じもの）', p1), h('label', { class: 'f', style: 'margin-top:8px' }, '合言葉（もう一度）', p2),
-      h('div', { class: 'warn' }, h('b', null, '合言葉を忘れると、サーバーのデータは誰にも読めません。'), '（この端末のデータは残ります）この端末には、合言葉そのものではなく、そこから作った鍵を保存します。'), msg,
+      h('div', { class: 'warn' }, h('b', null, '合言葉を忘れると、サーバーのデータは誰にも読めません。'), '（この端末のデータは残ります）この端末には、合言葉そのものではなく、そこから作った鍵を保存します。'), syncRecoveryDetails(), msg,
       h('div', { style: 'display:flex; gap:8px; justify-content:flex-end;' }, h('button', { class: 'btn', onclick: () => openSheetKeep(build) }, '戻る'), go));
   });
   openSheetKeep(build);
