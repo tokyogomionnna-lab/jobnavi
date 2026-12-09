@@ -2241,8 +2241,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.29.0';
-    const APP_RELEASE_DATE = '2026-12-08';
+    const APP_VERSION = '1.30.0';
+    const APP_RELEASE_DATE = '2026-12-09';
     let db;
 
     const QUALITY_SETTINGS = {
@@ -16996,15 +16996,19 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         try { await dbOp('appSettings', 'readwrite', st => st.put({ key: 'calendarTodoDateMode', value: calendarTodoDateMode })); } catch (e) { /* 保存に失敗しても今回の表示には反映する */ }
     }
     // 単日TODOが月カレンダー上で表示される日(ms)。期間つきTODOには使わない（帯のまま）
+    // ★追加(v1.30.0): 期間を設定したTODOは、完了したら帯ではなく、完了日に1日分だけ表示する
+    function isDonePeriodTodo(todo) { return !!(todo && todo.done && typeof todo.completedAt === 'number'); }
     function getCalendarTodoDisplayTs(todo) {
-        if (calendarTodoDateMode === 'completed' && todo.done && typeof todo.completedAt === 'number') return todo.completedAt;
+        // ★変更(v1.30.0): 切り替えボタンを廃止。未完了は登録日(予定日)、完了したら完了日に表示する
+        if (todo.done && typeof todo.completedAt === 'number') return todo.completedAt;
         return todo.scheduledAt || todo.createdAt;
     }
     function applyCalendarTodoDateModeUI() {
-        const completed = calendarTodoDateMode === 'completed';
+        const completed = false; // ★変更(v1.30.0): 切り替えは廃止（外枠の色分けもしない）
         const frame = document.getElementById('calendar-month-frame');
         if (frame) { frame.style.borderColor = completed ? '#2a9d5c' : 'transparent'; frame.style.background = completed ? 'rgba(42,157,92,0.05)' : ''; }
         const btn = document.getElementById('btn-calendar-todo-date-mode');
+        if (btn) btn.style.display = 'none'; // ★変更(v1.30.0): 切り替えボタンは表示しない
         if (btn) {
             btn.textContent = completed ? 'TODO表示: 完了日' : 'TODO表示: 登録日';
             btn.style.borderColor = completed ? '#2a9d5c' : '#ccc';
@@ -18222,7 +18226,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         const todos = await dbOp('calendarTodos', 'readonly', s => s.getAll());
         const dayMs = new Date(year, month, day).getTime();
         todos.forEach(todo => {
-            if (todo.periodStart && todo.periodEnd) {
+            if (todo.periodStart && todo.periodEnd && !isDonePeriodTodo(todo)) { // ★変更: 完了した期間TODOは、完了日だけに出す（下へ）
                 const s = new Date(todo.periodStart);
                 const e = new Date(todo.periodEnd);
                 const startDayMs = new Date(s.getFullYear(), s.getMonth(), s.getDate()).getTime();
@@ -18236,7 +18240,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             if (!effectiveTs) return;
             const d = new Date(effectiveTs);
             if (d.getFullYear() === year && d.getMonth() === month && d.getDate() === day) {
-                items.push({ type: 'todo', id: todo.id, fullName: todo.text, done: todo.done, createdAt: todo.createdAt, completedAt: todo.completedAt, scheduledAt: todo.scheduledAt });
+                items.push({ type: 'todo', id: todo.id, fullName: todo.text, done: todo.done, createdAt: todo.createdAt, completedAt: todo.completedAt, scheduledAt: todo.scheduledAt, ...(todo.periodStart && todo.periodEnd ? { periodStart: todo.periodStart, periodEnd: todo.periodEnd } : {}) });
             }
         });
         // ★追加: 繰り返しの先読み表示(まだ実際のTODOが作られていない回)も、その日の詳細に含める
@@ -19303,6 +19307,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (!projected) return; // このシリーズはこの月には発生しない（間隔が合わない・終了条件超過など）
                 // ★追加: この月に対応する実データ(TODO)が既にあれば、そちらのid/完了状態を使う（クリックして編集できるようにするため）
                 const matchedTodo = series.records.find(t => t.periodStart === projected.periodStart);
+                if (matchedTodo && isDonePeriodTodo(matchedTodo)) return; // ★追加: 完了した回は、下で完了日に1日分だけ表示する
                 periodBars.push({
                     id: matchedTodo ? matchedTodo.id : null, // 実データが無い先の月は投影のみ（idが無い＝編集対象なし）
                     text: matchedTodo ? matchedTodo.text : series.text,
@@ -19322,8 +19327,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             todos.forEach(todo => {
                 const r = todo.recurrence;
                 const isMonthlyPeriodSeries = r && r.type === 'monthly' && r.seriesId && r.dayOfMonthEnd && r.dayOfMonthEnd !== r.dayOfMonth;
-                if (isMonthlyPeriodSeries) return; // ↑で集計済みなので、ここでは扱わない（二重表示防止）
-                if (todo.periodStart && todo.periodEnd) {
+                if (isMonthlyPeriodSeries && !isDonePeriodTodo(todo)) return; // ↑で集計済みなので、ここでは扱わない（二重表示防止）。完了した回は下で完了日に出す
+                if (todo.periodStart && todo.periodEnd && !isDonePeriodTodo(todo)) {
                     const rangeStartMs = Math.max(todo.periodStart, monthStartMs);
                     const rangeEndMs = Math.min(todo.periodEnd, monthEndMs);
                     if (rangeStartMs > rangeEndMs) return; // 表示中の月とは重ならない
@@ -19349,7 +19354,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (d.getFullYear() === year && d.getMonth() === month) {
                     const day = d.getDate();
                     if (!dayMap[day]) dayMap[day] = [];
-                    dayMap[day].push({ type: 'todo', id: todo.id, label: (todo.text || '').slice(0, 4), color: todoBarColorOf(todo), done: todo.done, fullName: todo.text, createdAt: todo.createdAt, completedAt: todo.completedAt, scheduledAt: todo.scheduledAt });
+                    dayMap[day].push({ type: 'todo', id: todo.id, label: (todo.text || '').slice(0, 4), color: todoBarColorOf(todo), done: todo.done, fullName: todo.text, createdAt: todo.createdAt, completedAt: todo.completedAt, scheduledAt: todo.scheduledAt, ...(todo.periodStart && todo.periodEnd ? { periodStart: todo.periodStart, periodEnd: todo.periodEnd } : {}) }); // ★変更: 完了した期間TODOは、期間も詳細に出す
                 }
             });
 
@@ -19462,13 +19467,16 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 // ★追加: 週全体の最大レーン数を全日に一律適用すると、実際にはバーが無い日にまで空白ができてしまうため、
                 // 日ごとに「実際に使われている最大レーン数」を個別に計算する
                 const dayLaneCounts = {};
+                const dayOccupiedLanes = {}; // ★追加: その日に帯がある段（空いている段には、1日分の表示を上詰めで入れる）
                 for (let day = weekStartDate; day <= weekEndDate; day++) {
                     let maxLane = -1;
+                    dayOccupiedLanes[day] = new Set();
                     weekBars.forEach(bar => {
                         const barDayStart = weekStartDate + bar.colStartIdx;
                         const barDayEnd = weekStartDate + bar.colEndIdx;
                         if (day >= barDayStart && day <= barDayEnd) {
                             maxLane = Math.max(maxLane, bar.lane);
+                            dayOccupiedLanes[day].add(bar.lane);
                         }
                     });
                     dayLaneCounts[day] = maxLane + 1; // その日にバーが無ければ0
@@ -19516,26 +19524,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                             fitCalendarTodayBadge(cell, dayLabel, todayBadge);
                         }
 
-                        // ★修正: この日で実際に使われている期間バーの分だけ、通常タグの前に空白を確保する
-                        // （1つの縦積みエリアとして、期間バーを優先的に上に配置するため。バーが無ければ空白も作らない）
-                        const barsAreaHeightForDay = thisDayLaneCount * (BAR_HEIGHT + BAR_GAP);
-                        if (barsAreaHeightForDay > 0) {
-                            const spacer = document.createElement('div');
-                            spacer.style.height = `${barsAreaHeightForDay}px`;
-                            cell.appendChild(spacer);
-                        }
-
                         const dayItems = dayMap[thisDay] || [];
-                        // ★修正: この日の期間バーのレーン数ぶん、通常タグの表示上限を減らす（1レーン=タグ2枠ぶんとみなす）。
-                        // これにより、期間バーがある日はマスの高さを超えて中身がはみ出さないようにする
-                        const effectiveMaxTags = Math.max(0, MAX_TAGS - thisDayLaneCount * TAG_SLOTS_PER_LANE);
-                        // ★変更: ラベルを2列×最大4行のグリッドで等間隔に並べる。上限を超える分は「+N」で省略表示する
-                        const tagGrid = document.createElement('div');
-                        tagGrid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:2px;';
-                        const visibleItems = dayItems.slice(0, effectiveMaxTags);
-                        const overflowCount = dayItems.length - effectiveMaxTags;
-                        const shownItems = overflowCount > 0 ? visibleItems.slice(0, Math.max(0, effectiveMaxTags - 1)) : visibleItems;
-                        shownItems.forEach(item => {
+                        const makeDayTag = (item) => {
                             const tag = document.createElement('div');
                             tag.textContent = item.label;
                             tag.style.cssText = `font-size:10px; background:${item.color}; color:#1a1a1a; border-radius:2px; padding:1px 2px; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; ${(item.done || item.type === 'job') ? 'text-decoration:line-through; opacity:0.7;' : ''}`; // ★修正: 仕事カレンダーの「完了」タグにも、TODOの完了と同じ横線を付ける(仕事の完了タグは完了済みの印を持たないため種別で判定)
@@ -19546,11 +19536,41 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                                 if (item.barColor) tag.style.background = item.barColor + '66';
                                 tag.title = '繰り返しの先読み表示（前の回を完了すると、実際のTODOとして作られます）';
                             }
-                            tagGrid.appendChild(tag);
-                        });
+                            return tag;
+                        };
+                        // ★変更(v1.30.0): 帯がある段のうち、この日に帯が無い(空いている)段には、1日分の表示を上詰めで入れる（1段に2つ）
+                        const occupiedLanes = dayOccupiedLanes[thisDay] || new Set();
+                        let itemIdx = 0;
+                        for (let ln = 0; ln < thisDayLaneCount; ln++) {
+                            if (occupiedLanes.has(ln) || itemIdx >= dayItems.length) {
+                                const spacer = document.createElement('div');
+                                spacer.style.height = `${BAR_HEIGHT + BAR_GAP}px`;
+                                cell.appendChild(spacer);
+                                continue;
+                            }
+                            const laneRow = document.createElement('div');
+                            laneRow.style.cssText = `display:grid; grid-template-columns:1fr 1fr; gap:2px; height:${BAR_HEIGHT}px; margin-bottom:${BAR_GAP}px;`;
+                            for (let k = 0; k < TAG_SLOTS_PER_LANE && itemIdx < dayItems.length; k++) {
+                                const tg = makeDayTag(dayItems[itemIdx++]);
+                                tg.style.height = `${BAR_HEIGHT}px`; tg.style.lineHeight = `${BAR_HEIGHT - 2}px`; tg.style.paddingTop = '0'; tg.style.paddingBottom = '0'; tg.style.boxSizing = 'border-box';
+                                laneRow.appendChild(tg);
+                            }
+                            cell.appendChild(laneRow);
+                        }
+                        const restItems = dayItems.slice(itemIdx);
+                        // ★修正: この日の期間バーのレーン数ぶん、通常タグの表示上限を減らす（1レーン=タグ2枠ぶんとみなす）。
+                        // これにより、期間バーがある日はマスの高さを超えて中身がはみ出さないようにする
+                        const effectiveMaxTags = Math.max(0, MAX_TAGS - thisDayLaneCount * TAG_SLOTS_PER_LANE);
+                        // ★変更: ラベルを2列×最大4行のグリッドで等間隔に並べる。上限を超える分は「+N」で省略表示する
+                        const tagGrid = document.createElement('div');
+                        tagGrid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:2px;';
+                        const visibleItems = restItems.slice(0, effectiveMaxTags);
+                        const overflowCount = restItems.length - effectiveMaxTags;
+                        const shownItems = overflowCount > 0 ? visibleItems.slice(0, Math.max(0, effectiveMaxTags - 1)) : visibleItems;
+                        shownItems.forEach(item => tagGrid.appendChild(makeDayTag(item)));
                         if (overflowCount > 0) {
                             const moreTag = document.createElement('div');
-                            moreTag.textContent = `+${dayItems.length - shownItems.length}`; // ★修正: レーン消費で上限が0近くまで減る場合でも正確な残数になるようにする
+                            moreTag.textContent = `+${restItems.length - shownItems.length}`;
                             moreTag.style.cssText = 'font-size:10px; background:#ddd; color:#666; border-radius:2px; padding:1px 2px; text-align:center;';
                             tagGrid.appendChild(moreTag);
                         }

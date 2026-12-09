@@ -78,6 +78,8 @@ nav button.active{ color:var(--accent); font-weight:bold; }
 .chip.job{ text-decoration:line-through; opacity:.7; }
 .chip.slot{ height:13px; line-height:13px; margin-top:1px; }
 .chip.cont{ color:transparent; }
+.crow{ display:grid; grid-template-columns:1fr 1fr; gap:1px; height:13px; margin-top:1px; flex:0 0 auto; }
+.crow .chip{ margin-top:0; min-width:0; height:13px; line-height:13px; white-space:normal; word-break:break-all; overflow:hidden; } /* 入りきらない文字は次の行(見えない)へ送り、幅に入る文字だけを表示する */
 .more{ font-size:9px; color:var(--sub); line-height:11px; }
 .legend{ display:flex; gap:10px; padding:0 12px 6px; font-size:11px; color:var(--sub); flex-wrap:wrap; }
 .legend i{ display:inline-block; width:10px; height:10px; border-radius:2px; vertical-align:-1px; margin-right:3px; }
@@ -187,8 +189,8 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.10.1';
-const PHONE_RELEASE = '2026-12-07';
+const PHONE_VERSION = '1.11.0';
+const PHONE_RELEASE = '2026-12-09';
 // TODOの帯の色（PC版と同じ。既定=青。他の5色は仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
 const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
 const TODO_BAR_COLORS = [
@@ -941,7 +943,9 @@ const doneOpenKeys = new Set();
 let swipeDir = 0;
 // 月カレンダーでの単日TODOの表示日: 'registered'=予定日(なければ登録日) / 'completed'=完了したものは完了日。スマホに保存して次回も引き継ぐ（同期はしない）
 let todoDateMode = (() => { try { return localStorage.getItem('jobnaviDateMode') === 'completed' ? 'completed' : 'registered'; } catch (e) { return 'registered'; } })();
-function todoDisplayTs(t) { return (todoDateMode === 'completed' && t.done && typeof t.completedAt === 'number') ? t.completedAt : (t.scheduledAt || t.createdAt); }
+// 未完了は登録日(予定日)、完了したら完了日に表示する（切り替えボタンは廃止）。期間のTODOも、完了したら完了日に1日分だけ表示する
+function isDonePeriodTodo(t) { return !!(t && t.done && typeof t.completedAt === 'number'); }
+function todoDisplayTs(t) { return (t.done && typeof t.completedAt === 'number') ? t.completedAt : (t.scheduledAt || t.createdAt); }
 let showHistory = false, jobQ = '', todoQ = '';
 const normQ = s => String(s || '').normalize('NFKC').toLowerCase();
 const matchQ = (s, q) => !q || normQ(s).includes(normQ(q).trim());
@@ -979,12 +983,13 @@ function buildMonthData(year, month) {
     const p = computeMonthlyPeriodForTargetMonth(s.recurrence, year, month);
     if (!p) return;
     const m = s.records.find(t => t.periodStart === p.periodStart);
+    if (m && isDonePeriodTodo(m)) return; // 完了した回は、下で完了日に出す
     bars.push({ kind: 'todo', color: todoBarColorOf(m || s.records[0]), id: m ? m.id : null, text: m ? m.text : s.text, done: m ? m.done : false, startDay: new Date(p.periodStart).getDate(), endDay: new Date(p.periodEnd).getDate() });
   });
   todos.forEach(t => {
     const r = t.recurrence;
-    if (r && r.type === 'monthly' && r.seriesId && r.dayOfMonthEnd && r.dayOfMonthEnd !== r.dayOfMonth) return;
-    if (t.periodStart && t.periodEnd) {
+    if (r && r.type === 'monthly' && r.seriesId && r.dayOfMonthEnd && r.dayOfMonthEnd !== r.dayOfMonth && !isDonePeriodTodo(t)) return;
+    if (t.periodStart && t.periodEnd && !isDonePeriodTodo(t)) {
       const a = Math.max(t.periodStart, monthStartMs), b = Math.min(t.periodEnd, monthEndMs);
       if (a > b) return;
       bars.push({ kind: 'todo', color: todoBarColorOf(t), id: t.id, text: t.text, done: t.done, startDay: new Date(a).getDate(), endDay: new Date(b).getDate(), trueStart: a === t.periodStart });
@@ -1015,12 +1020,8 @@ function renderMonth(main) {
     h('div', { class: 'title' }, `${year}年${month + 1}月`),
     h('button', { class: 'btn', disabled: isCur, onclick: () => { viewDate = new Date(); viewDate.setDate(1); render(); } }, '今月'),
     h('button', { class: 'btn', 'aria-label': '次の月', onclick: () => { viewDate = new Date(year, month + 1, 1); render(); } }, icon('chevR', 18))));
-  const completedMode = todoDateMode === 'completed';
-  main.append(h('div', { class: 'modebar' }, h('button', { type: 'button', class: 'btn small' + (completedMode ? ' modeon' : ''), 'aria-pressed': completedMode ? 'true' : 'false',
-    onclick: () => { todoDateMode = completedMode ? 'registered' : 'completed'; try { localStorage.setItem('jobnaviDateMode', todoDateMode); } catch (e) { /* 保存できなくても今回は反映 */ } render(); } },
-    completedMode ? 'TODO表示: 完了日' : 'TODO表示: 登録日')));
   main.append(h('div', { class: 'tagbar' }, tagPill({ name: '仕事', color: '#8fd4a8' }, { onclick: openJobList }), sortedTodoTags().map(tag => tagPill(tag, { onclick: () => openTagList(tag.id) })))); // 左端は固定の「仕事」ボタン（編集不可） // タグボタン: 押すと、そのタグのTODOを一覧表示
-  const mframe = h('div', { class: 'mframe' + (completedMode ? ' on' : '') });
+  const mframe = h('div', { class: 'mframe' });
   mframe.append(h('div', { class: 'dow' }, ['日', '月', '火', '水', '木', '金', '土'].map(d => h('span', null, d))));
   const first = new Date(year, month, 1), startW = first.getDay(), dim = new Date(year, month + 1, 0).getDate();
   const weeks = Math.ceil((startW + dim) / 7);
@@ -1060,14 +1061,18 @@ function renderMonth(main) {
       if (inMonth) {
         // 帯はそのまま固定。帯がない段（帯が終わったあとなど）には、単日の予定を上から詰める
         const chips = (dayMap[day] || []).map(it => h('div', { class: 'chip ' + (it.type === 'proj' ? 'proj' : it.type) + (it.done ? ' done' : ''), style: (it.type === 'todo' && it.color && it.color !== TODO_DEFAULT_BAR_COLOR) ? `background:${it.color}` : (it.type === 'proj' && it.color && it.color !== TODO_DEFAULT_BAR_COLOR ? `border-color:#888; background:${it.color}66` : null) }, it.label));
+        // 1日分の表示は、1段に2つ並べる。帯がない段には上から詰める（文字は、幅に入るだけ表示する）
         const occ = new Set(placed.filter(p => p.sg.c1 <= c && c <= p.sg.c2).map(p => p.lane));
         const usedLanes = occ.size ? Math.max(...occ) + 1 : 0;
-        let ci = 0, shown = 0;
+        const MAX_ROWS = 3;
+        let ci = 0, rows = 0;
+        const chipRow = () => { const row = h('div', { class: 'crow' }); for (let k = 0; k < 2 && ci < chips.length; k++) row.append(chips[ci++]); return row; };
         for (let ln = 0; ln < usedLanes; ln++) {
-          if (!occ.has(ln) && ci < chips.length && shown < 3) { const ch = chips[ci++]; ch.classList.add('slot'); cell.append(ch); shown++; }
+          if (!occ.has(ln) && ci < chips.length && rows < MAX_ROWS) cell.append(chipRow());
           else cell.append(h('div', { style: `height:${LANE_H}px; flex:0 0 auto;` }));
+          rows++;
         }
-        while (ci < chips.length && shown < 3) { cell.append(chips[ci++]); shown++; }
+        while (ci < chips.length && rows < MAX_ROWS) { cell.append(chipRow()); rows++; }
         const extra = Math.max(0, chips.length - ci) + hidden[c];
         if (extra > 0) cell.append(h('div', { class: 'more' }, `+${extra}`));
       }
@@ -1148,7 +1153,7 @@ function openDay(d) {
     const notes = getCalendarNotesForDay(y, m, day);
     const { bars } = buildMonthData(y, m);
     const periods = bars.filter(b => b.kind === 'todo' && b.id && b.startDay <= day && day <= b.endDay);
-    const todosToday = Object.values(S.todos).filter(t => { if (t.periodStart && t.periodEnd) return false; const ts = todoDisplayTs(t); if (!ts) return false; const dd = new Date(ts); return dd.getFullYear() === y && dd.getMonth() === m && dd.getDate() === day; }).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    const todosToday = Object.values(S.todos).filter(t => { if (t.periodStart && t.periodEnd && !isDonePeriodTodo(t)) return false; const ts = todoDisplayTs(t); if (!ts) return false; const dd = new Date(ts); return dd.getFullYear() === y && dd.getMonth() === m && dd.getDate() === day; }).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
     const todoCard = h('div', { class: 'card todo' }, h('h3', null, 'TODO'));
     periods.forEach(p => { const t = S.todos[p.id]; if (t) todoCard.append(todoRow(t, builder, { confirmUndone: true })); });
     todosToday.forEach(t => todoCard.append(todoRow(t, builder, { confirmUndone: true })));
