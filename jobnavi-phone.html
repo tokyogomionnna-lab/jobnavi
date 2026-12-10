@@ -189,8 +189,8 @@ label.f{ display:flex; flex-direction:column; gap:3px; font-size:12px; color:var
 <script>
 (() => {
 'use strict';
-const PHONE_VERSION = '1.12.0';
-const PHONE_RELEASE = '2026-12-09';
+const PHONE_VERSION = '1.13.1';
+const PHONE_RELEASE = '2026-12-10';
 // TODOの帯の色（PC版と同じ。既定=青。他の5色は仕事(緑)・メモ(黄)・祝日(ピンク)と被らず、黒文字でも読みやすい明るい色）
 const TODO_DEFAULT_BAR_COLOR = '#a8c8ec';
 const TODO_BAR_COLORS = [
@@ -509,7 +509,7 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
             const monthlyAdjust = rec.type === 'monthly' && hasMonthlyAdjustment(rec);
             const adjustMarginMs = (14 + 2 * (rec.businessDaysBefore || 0)) * 24 * 60 * 60 * 1000; // 前の営業日へずれる分の余裕
             let idx = rec.occurrenceIndex || 1;
-            let baseMs = (monthlyAdjust && latest.recurrenceNominalAt) || latest.scheduledAt || latest.createdAt;
+            let baseMs = (typeof latest.recurrenceBaseAt === 'number' && latest.recurrenceBaseAt) || (monthlyAdjust && latest.recurrenceNominalAt) || latest.scheduledAt || latest.createdAt; // ★変更: 「この回だけ」動かした回は、本来の日付から数える
             if (!baseMs) return;
             for (let i = 0; i < 4000; i++) { // 毎日の繰り返しを何年も先まで見ても、止まるように上限を設ける
                 const nominal = computeNextRecurrenceDate({ ...rec, occurrenceIndex: idx }, baseMs);
@@ -614,6 +614,7 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
         };
         if (typeof todo.sourceRef === 'string') result.sourceRef = todo.sourceRef;
         if (typeof todo.recurrenceNominalAt === 'number') result.recurrenceNominalAt = todo.recurrenceNominalAt; // ★追加: 休日の補正前の本来の日付
+        if (typeof todo.recurrenceBaseAt === 'number') result.recurrenceBaseAt = todo.recurrenceBaseAt; // ★追加: 「この回だけ日付を変える」前の本来の日付
         { const bc = normalizeTodoBarColor(todo.color); if (bc) result.color = bc; } // ★追加: 帯の色（以前の版で付けたもの）
         { const tg = normalizeTodoTagIds(todo.tags); if (tg.length) result.tags = tg; } // ★追加: タグ
         if (todo.showFromMonthStart === true) result.showFromMonthStart = true; // ★追加: 月カレンダーから追加した印(その月になるまで予定に入る)
@@ -681,6 +682,7 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
             labels.push({ text: `期間: ${formatMonthDayLabel(todo.periodStart)}〜${formatMonthDayLabel(todo.periodEnd)}`, color: '#0056b3' });
         } else if (!todo.done && todo.scheduledAt) {
             labels.push({ text: `予定: ${formatMonthDayLabel(todo.scheduledAt)}`, color: '#0056b3' });
+            if (typeof todo.recurrenceBaseAt === 'number' && todo.recurrence) labels.push({ text: `この回だけ変更（本来は${formatMonthDayLabel(recurrenceOriginalShownDate(todo))}）`, color: '#b26a00' }); // ★追加
         }
         if (todo.done && hasPeriod) {
             // ★修正: 期間指定TODOが完了した時、これまでは実際の完了日時がどこにも表示されなかったため、
@@ -780,6 +782,35 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
 
     function sortedTodoTags() { return Object.values(todoTags).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || a.name.localeCompare(b.name, 'ja')); }
 
+    function canMoveRecurringOnce(todo) {
+        return !!(todo && !todo.done && todo.recurrence && todo.recurrence.type && todo.recurrence.type !== 'none'
+            && typeof todo.scheduledAt === 'number' && !(todo.periodStart && todo.periodEnd));
+    }
+
+    function isMonthlyAdjustedSingle(r) {
+        return !!(r && r.type === 'monthly' && !(r.dayOfMonthEnd && r.dayOfMonthEnd !== r.dayOfMonth) && hasMonthlyAdjustment(r));
+    }
+
+    function recurrenceOriginalBase(todo) {
+        if (typeof todo.recurrenceBaseAt === 'number') return todo.recurrenceBaseAt;
+        return (isMonthlyAdjustedSingle(todo.recurrence) && todo.recurrenceNominalAt) || todo.scheduledAt;
+    }
+
+    function recurrenceOriginalShownDate(todo) {
+        const base = recurrenceOriginalBase(todo);
+        return isMonthlyAdjustedSingle(todo.recurrence) ? adjustMonthlyOccurrence(base, todo.recurrence) : base;
+    }
+
+    function applyRecurringOnceMove(todo, scheduledAt, onceOnly) {
+        if (!onceOnly || !scheduledAt || !canMoveRecurringOnce(todo)) return false;
+        const base = recurrenceOriginalBase(todo);
+        const shownOriginal = recurrenceOriginalShownDate(todo);
+        todo.scheduledAt = scheduledAt;
+        if (scheduledAt === shownOriginal) delete todo.recurrenceBaseAt; // 本来の日付に戻したら、変更の印を外す
+        else todo.recurrenceBaseAt = base;
+        return true;
+    }
+
     async function generateNextRecurringTodoIfNeeded(todo) {
         if (!todo.recurrence || !todo.done) return;
         try {
@@ -789,7 +820,7 @@ const S = { entries: {}, todos: {}, tomb: {}, cfg: null, sync: { since: 0, pushe
             // ★追加: 毎月(単日)で「休日なら前/次の営業日」を設定している場合は、補正前の本来の日付(recurrenceNominalAt)を基準に次を計算する
             // （補正で前の月にずれた日付を基準にすると、次の月の計算が狂うため）
             const monthlyAdjust = recurrence.type === 'monthly' && !isMonthlyPeriod && hasMonthlyAdjustment(recurrence);
-            const baseDate = hasPeriod ? todo.periodStart : ((monthlyAdjust && todo.recurrenceNominalAt) || todo.scheduledAt || todo.completedAt || Date.now());
+            const baseDate = hasPeriod ? todo.periodStart : ((typeof todo.recurrenceBaseAt === 'number' && todo.recurrenceBaseAt) || (monthlyAdjust && todo.recurrenceNominalAt) || todo.scheduledAt || todo.completedAt || Date.now()); // ★変更: 「この回だけ」動かした回は、本来の日付から次を数える
             const nominalNextMs = computeNextRecurrenceDate(recurrence, baseDate);
             if (nominalNextMs === null) return; // 終了条件に達した、またはリストを使い切った
             const nextMs = monthlyAdjust ? adjustMonthlyOccurrence(nominalNextMs, recurrence) : nominalNextMs;
@@ -1306,14 +1337,31 @@ function buildScheduleEditor(st, fallbackAnchor) {
     chipsWrap,
     h('div', { style: 'display:flex; gap:6px; margin-top:6px' }, newName, h('button', { type: 'button', class: 'btn', onclick: addTag }, '追加')),
     newColors, manage);
-  el.append(rows.dt, rows.color, rows.type, rows.interval, rows.week, rows.month, rows.holiday, rows.one, rows.custom, rows.end, msg);
+  // 「この回だけ日付を変える」（PC版と同じ）。編集中のTODOが繰り返しの予定のときだけ出す
+  const onceOk = !!(st.onceTodo && canMoveRecurringOnce(st.onceTodo));
+  const onceCb = h('input', { type: 'checkbox' });
+  onceCb.checked = onceOk && typeof st.onceTodo.recurrenceBaseAt === 'number';
+  const ruleArea = h('div', null, rows.type, rows.interval, rows.week, rows.month, rows.holiday, rows.one, rows.custom, rows.end);
+  const refreshOnce = () => {
+    const on = onceOk && onceCb.checked;
+    ruleArea.style.opacity = on ? '0.45' : ''; ruleArea.style.pointerEvents = on ? 'none' : '';
+    ruleArea.querySelectorAll('input, select, button').forEach(x => { x.disabled = on; });
+  };
+  onceCb.addEventListener('change', refreshOnce);
+  const onceRow = onceOk ? h('div', { style: 'margin-top:8px; padding:8px; background:#fff8e6; border:1px solid #f0d9a0; border-radius:8px;' },
+    h('label', { style: 'display:flex; align-items:center; gap:8px; font-weight:bold;' }, onceCb, 'この回だけ日付を変える'),
+    h('div', { class: 'note', style: 'color:#8a6d1f' }, `次回からは本来の日付（${formatMonthDayLabel(recurrenceOriginalShownDate(st.onceTodo))}）をもとに数えます。繰り返しの設定は変わりません。`)) : null;
+  el.append(rows.dt, ...(onceRow ? [onceRow] : []), rows.color, ruleArea, msg);
   refresh();
+  refreshOnce();
   // 保存形式はPC版と同じ。結果: { recurrence, periodStart, periodEnd, scheduledAt } / 入力エラーなら null（メッセージを表示）
   function read() {
     msg.textContent = '';
     const ty = type.value;
     const chosen = dt.value ? new Date(dt.value).getTime() : null;
-    let anchor = chosen || (rc && rc.anchorDate) || fallbackAnchor || Date.now();
+    const onceOnly = onceOk && onceCb.checked;
+    if (onceOnly && !chosen) { msg.textContent = '「この回だけ日付を変える」ときは、日時を入れてください'; return null; }
+    let anchor = (onceOnly ? null : chosen) || (rc && rc.anchorDate) || fallbackAnchor || Date.now(); // 「この回だけ」の時は起点を変えない
     let recurrence = null, periodStart = null, periodEnd = null;
     if (ty === 'none') {
       if (oneS.value && oneE.value) {
@@ -1322,7 +1370,7 @@ function buildScheduleEditor(st, fallbackAnchor) {
         periodStart = s; periodEnd = e;
       } else if (oneS.value || oneE.value) { msg.textContent = '期間は開始日・終了日を両方入れてください（片方だけだと保存されません）'; return null; }
     } else {
-      recurrence = { type: ty, occurrenceIndex: 1, anchorDate: anchor, seriesId: (rc && rc.seriesId) || generateId() };
+      recurrence = { type: ty, occurrenceIndex: (rc && rc.occurrenceIndex) || 1, anchorDate: anchor, seriesId: (rc && rc.seriesId) || generateId() }; // 修正: 編集時は何回目かを引き継ぐ（PC版と同じ）
       if (['daily', 'weekly', 'monthly', 'business'].includes(ty)) recurrence.interval = Math.max(1, parseInt(interval.value, 10) || 1);
       if (ty === 'weekly') { recurrence.daysOfWeek = wkChecks.filter(w => w.c.checked).map(w => w.i); if (!recurrence.daysOfWeek.length) recurrence.daysOfWeek = [new Date(anchor).getDay()]; }
       if (ty === 'monthly') {
@@ -1342,7 +1390,7 @@ function buildScheduleEditor(st, fallbackAnchor) {
         recurrence.endCount = endType.value === 'count' && endCount.value ? parseInt(endCount.value, 10) : null;
       }
     }
-    return { recurrence, periodStart, periodEnd, scheduledAt: chosen, tags: chosenTags.slice() };
+    return { recurrence, periodStart, periodEnd, scheduledAt: chosen, tags: chosenTags.slice(), onceOnly };
   }
   return { el, read };
 }
@@ -1453,7 +1501,7 @@ function editTodo(t, backBuilder) {
   const fromList = !backBuilder;
   openSheet(sh => {
     const txt = h('input', { type: 'text', value: t.text, maxlength: '200' });
-    const ed = buildScheduleEditor({ recurrence: t.recurrence, periodStart: t.periodStart, periodEnd: t.periodEnd, scheduledAt: t.scheduledAt, tags: t.tags }, t.scheduledAt || Date.now());
+    const ed = buildScheduleEditor({ recurrence: t.recurrence, periodStart: t.periodStart, periodEnd: t.periodEnd, scheduledAt: t.scheduledAt, tags: t.tags, onceTodo: t }, t.scheduledAt || Date.now());
     const msg = h('div', { class: 'msg' });
     sh.append(h('h2', null, h('span', null, 'TODOを編集')),
       h('label', { class: 'f' }, '内容', txt), h('div', { style: 'height:6px' }), ed.el, msg,
@@ -1465,10 +1513,13 @@ function editTodo(t, backBuilder) {
           t.text = text.slice(0, 200);
           const prevAt = t.scheduledAt;
           { const tg = normalizeTodoTagIds(r.tags); if (tg.length) { t.tags = tg; delete t.color; } else delete t.tags; } // タグ（付けたら以前の帯の色は外す）
+          if (!applyRecurringOnceMove(t, r.scheduledAt, r.onceOnly)) { // 「この回だけ日付を変える」なら、予定日だけ動かす（PC版と同じ）
+          delete t.recurrenceBaseAt; // 通常の変更では「この回だけ」の印を外す
           t.recurrence = r.recurrence; t.periodStart = r.periodStart; t.periodEnd = r.periodEnd;
           t.scheduledAt = (r.periodStart && r.periodEnd) ? null : r.scheduledAt; // PC版と同じ: 期間があるときは単日の予定日は持たない
           if (!t.scheduledAt || t.scheduledAt !== prevAt) delete t.recurrenceNominalAt;
           if (!t.scheduledAt || t.periodStart) delete t.showFromMonthStart;
+          }
           saveTodo(t);
           if (fromList) closeSheet(); else openSheetKeep(backBuilder);
         } }, '保存')));

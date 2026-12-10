@@ -2294,8 +2294,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     // ★追加: アプリ名・バージョン・更新日。公開(GitHub Pages)後に、どの版が開かれているかを確認できるよう、サイドバーの下部に表示する。
     // 更新するときは、この3つを書き換える（バージョンは 主.機能.修正 の形）
     const APP_NAME = 'Gomi Jobnavi';
-    const APP_VERSION = '1.33.0';
-    const APP_RELEASE_DATE = '2026-12-09';
+    const APP_VERSION = '1.34.1';
+    const APP_RELEASE_DATE = '2026-12-10';
     let db;
 
     const QUALITY_SETTINGS = {
@@ -2771,6 +2771,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (!suppressSideEffects) {
                     await dbOp('steps', 'readwrite', s => s.put(targetStep));
                     if (appState.currentStepId === targetStep.id) {
+                        if (targetAnn.type === 'image' && ((action.before && 'imageBlob' in action.before) || (action.after && 'imageBlob' in action.after))) {
+                            await preloadStepImages(targetStep); // ★追加(ちらつき防止): スタンプ画像が変わる場合は先に読み込む
+                        }
                         rerenderStepAfterUndoLight(); // ★変更: 画像は作り直さない(ちらつき防止)
                     }
                 }
@@ -2839,6 +2842,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (!suppressSideEffects) {
                     await dbOp('steps', 'readwrite', s => s.put(targetStep));
                     if (appState.currentStepId === targetStep.id) {
+                        await preloadStepImages(targetStep); // ★追加(ちらつき防止): 新しい画像を先に読み込んでから作り直す
                         renderCurrentStep();
                     }
                     await updateStorageMeter();
@@ -2871,6 +2875,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (!suppressSideEffects) {
                     await dbOp('steps', 'readwrite', s => s.put(targetStep));
                     if (appState.currentStepId === targetStep.id) {
+                        await preloadStepImages(targetStep); // ★追加(ちらつき防止): 新しい画像を先に読み込んでから作り直す
                         renderCurrentStep();
                     }
                     await updateStorageMeter();
@@ -2909,6 +2914,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (!suppressSideEffects) {
                     await dbOp('steps', 'readwrite', s => s.put(targetStep));
                     if (appState.currentStepId === targetStep.id) {
+                        await preloadStepImages(targetStep); // ★追加(ちらつき防止): 新しい画像を先に読み込んでから作り直す
                         renderCurrentStep();
                     }
                     await updateStorageMeter();
@@ -2931,7 +2937,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     // ★変更: 図形系の操作だけなら画像は作り直さない(ちらつき防止)。画像が変わる操作を含む場合は従来どおり丸ごと作り直す
                     const lightTypes = ['text', 'reorder', 'transform', 'add', 'delete'];
                     if (action.actions.every(a => lightTypes.includes(a.type))) rerenderStepAfterUndoLight();
-                    else renderCurrentStep();
+                    else { await preloadStepImages(appState.currentSteps.find(s => s.id === appState.currentStepId)); renderCurrentStep(); } // ★変更(ちらつき防止)
                 }
                 await updateStorageMeter(); // ★注記: add/delete/image系が混ざっていても確実に反映されるよう、batchでは常に更新する
                 localAffected.forEach(id => markAffected(id)); // ネストしたbatch(通常は無い想定)でも外側に伝播させる
@@ -2955,6 +2961,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     }
 
     async function performUndo() {
+        await inlineImageOpQueue; // ★追加: 変換待ちの切り抜き・塗りつぶしが終わってから戻す/やり直す(順番が入れ替わらないように)
         if (appState.undoStack.length === 0) return;
         const action = appState.undoStack.pop();
         try {
@@ -2970,6 +2977,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
     // ★追加: Redoを実行する
     async function performRedo() {
+        await inlineImageOpQueue; // ★追加: 変換待ちの切り抜き・塗りつぶしが終わってから戻す/やり直す(順番が入れ替わらないように)
         if (appState.redoStack.length === 0) return;
         const action = appState.redoStack.pop();
         try {
@@ -6723,6 +6731,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     clearTabMultiSelect(); // ★追加: 通常クリックで複数選択状態を解除する
                     if (step.id === appState.currentStepId) return;
                     await flushPendingSave();
+                    await preloadStepImages(step); // ★追加(ちらつき防止): 切り替え先の画像を先に読み込んでから表示を作り直す
+                    if (step.id === appState.currentStepId) return;
                     appState.zoomState = {}; 
                     appState.currentStepId = step.id;
                     localStorage.setItem('lastStepId', step.id); // ★追加：タブを切り替えたら記憶
@@ -6933,6 +6943,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
     async function processIncomingFile(file, step, mediaCol, onDone) {
         if (!file) return;
+        const hadImageBefore = !!(step.fileBlob || step.imageBlob); // ★追加(ちらつき防止): 上書きの場合は変換中も今の画像を表示したままにする
         if (appState.urlCache[step.id]) {
             URL.revokeObjectURL(appState.urlCache[step.id]);
             delete appState.urlCache[step.id];
@@ -6976,7 +6987,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 return;
             }
         } else if (file.type.startsWith('image/')) {
-            if (mediaArea) mediaArea.innerHTML = '<p>画像を最適化中...（少々お待ちください）</p>';
+            if (mediaArea && !hadImageBefore) mediaArea.innerHTML = '<p>画像を最適化中...（少々お待ちください）</p>'; // ★変更(ちらつき防止): 上書き時は表示を消さない
             try {
                 step.fileBlob = await optimizeImage(file, qKey);
             } catch (optimizeErr) {
@@ -6989,6 +7000,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             return;
         }
 
+        await preloadStepImages(step); // ★追加(ちらつき防止): 新しい画像を先に読み込んでから表示を作り直す
         if (onDone) onDone();
         await updateStorageMeter();
         if (file.type.includes('pdf')) {
@@ -7050,6 +7062,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (nextIndex !== currentIndex) {
                     wheelTimeout = setTimeout(() => { wheelTimeout = null; }, APP_CONFIG.WHEEL_LOCK_MS); 
                     await flushPendingSave();
+                    await preloadStepImages(appState.currentSteps[nextIndex]); // ★追加(ちらつき防止): 切り替え先の画像を先に読み込む
                     appState.zoomState = {}; 
                     appState.currentStepId = appState.currentSteps[nextIndex].id;
                     renderTabs();
@@ -8358,6 +8371,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
             container.style.width = `${finalW}px`;
             container.style.height = `${finalH}px`;
+            // ★追加(即時反映): 変換待ちの切り抜きがある時は、その比率で枠を合わせ直す
+            if ((appState.pendingImagePreviews || []).some(o => o.stepId === step.id)) applyPendingImagePreviews(container, step);
         };
 
         // ★ 追加: 描画領域のリサイズを監視（サイドバー開閉やウィンドウサイズ変更に対応）
@@ -8482,7 +8497,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         marginOverlay.className = 'media-margin-overlay';
         mediaArea.appendChild(marginOverlay); // container より先に追加する（DOM順で後にあるcontainer側が画像部分では自然に手前に来る）
 
-        imgEl.onload = () => {
+        // ★変更(ちらつき防止): 画像の読み込み完了時の処理を1か所にまとめる。
+        // 先読み済み(preloadStepImages)で画像がすでに表示できる場合は、onloadを待たずにその場で実行し、
+        // 「枠の大きさが決まらず一瞬空白になる」フレームを無くす。2回目以降の呼び出しは何もしない
+        let mainImgReadyDone = false;
+        const onMainImageReady = () => {
+            if (mainImgReadyDone) return;
+            mainImgReadyDone = true;
             if (appState.zoomState[step.id] && appState.zoomState[step.id].isZoomed) {
                 setTimeout(() => {
                     if (appState.zoomState[step.id].scrollLeft !== undefined) {
@@ -8495,11 +8516,35 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 updateContainerSize();
             }
             renderAnnotations(container, step, reRenderCallback);
+            applyPendingImagePreviews(container, step); // ★追加(即時反映): 変換待ちの塗りつぶし・切り抜きの見た目を再現
         };
+        imgEl.onload = onMainImageReady;
 
         setupDrawingTool(overlay, container, step, reRenderCallback);
         setupDrawingTool(marginOverlay, container, step, reRenderCallback); // ★追加: 余白部分での操作も同じロジックで扱う（%座標はcontainer基準のまま）
         mediaArea.appendChild(container);
+        if (imgEl.complete && imgEl.naturalWidth) onMainImageReady(); // ★追加(ちらつき防止): 先読み済みならその場で表示を確定
+    }
+
+    // ★追加(ちらつき防止): 画像を差し替える操作の共通部品。再描画の前に、タブの背景画像とスタンプ画像を
+    // 先に読み込み・デコードしておく。こうすると作り直した<img>が待ち時間なしで表示され、一瞬空白になるのを防げる。
+    // 失敗しても再描画は従来どおり行われる(読み込みを待つだけになる)ため、例外は外へ出さない
+    async function preloadStepImages(step) {
+        if (!step) return;
+        const jobs = [];
+        const warm = (key, blob) => {
+            if (!blob) return;
+            let url = appState.urlCache[key];
+            if (!url) { url = URL.createObjectURL(blob); appState.urlCache[key] = url; }
+            const im = new Image();
+            im.src = url;
+            jobs.push((im.decode ? im.decode() : new Promise(r => { im.onload = r; im.onerror = r; })).catch(() => {}));
+        };
+        try {
+            warm(step.id, step.fileBlob || step.imageBlob);
+            (step.annotations || []).forEach(ann => { if (ann && ann.type === 'image' && ann.localId) warm(ann.localId, ann.imageBlob); });
+            await Promise.all(jobs);
+        } catch (e) { /* 先読みに失敗しても再描画は通常どおり行う */ }
     }
 
     function disableToolbarButtons(disabled) {
@@ -11163,6 +11208,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         };
         if (typeof todo.sourceRef === 'string') result.sourceRef = todo.sourceRef;
         if (typeof todo.recurrenceNominalAt === 'number') result.recurrenceNominalAt = todo.recurrenceNominalAt; // ★追加: 休日の補正前の本来の日付
+        if (typeof todo.recurrenceBaseAt === 'number') result.recurrenceBaseAt = todo.recurrenceBaseAt; // ★追加: 「この回だけ日付を変える」前の本来の日付
         { const bc = normalizeTodoBarColor(todo.color); if (bc) result.color = bc; } // ★追加: 帯の色（以前の版で付けたもの）
         { const tg = normalizeTodoTagIds(todo.tags); if (tg.length) result.tags = tg; } // ★追加: タグ
         if (todo.showFromMonthStart === true) result.showFromMonthStart = true; // ★追加: 月カレンダーから追加した印(その月になるまで予定に入る)
@@ -14608,6 +14654,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
 
             if (appState.selectedAnnotationIds) appState.selectedAnnotationIds.clear();
             await dbOp('steps', 'readwrite', s => s.put(step));
+            await preloadStepImages(step); // ★追加(ちらつき防止): 統合後の画像を先に読み込んでから作り直す
             renderCurrentStep();
             await updateStorageMeter();
             showToast(orderedTargets.length > 1 ? `${orderedTargets.length}件を背景に統合しました` : '背景に統合しました');
@@ -16103,6 +16150,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                         }
                         await dbOp('steps', 'readwrite', s => s.put(step));
 
+                        await preloadStepImages(step); // ★追加(ちらつき防止): 変換後の画像を先に読み込んでから作り直す
                         closeModal();
 
                         if (qualityModalCallback) qualityModalCallback();
@@ -16314,94 +16362,164 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         });
     }
 
-    async function executeInlineCrop(step, reRenderCallback) {
+    // ★追加(即時反映): 切り抜き・塗りつぶしは、画像の作り直し(変換)に時間がかかり、ワンテンポ遅れて見えていた。
+    // 押した瞬間に「仕上がりと同じ見た目」を画面上で先に見せ、裏で変換が終わったら本物の画像に差し替える。
+    // ・処理待ちの操作は appState.pendingImagePreviews に順番に積み、画面を作り直しても見た目を再現する
+    // ・変換は1件ずつ順番に行う(連続で操作しても、前の結果に次の操作が正しく重なるようにするため)
+    let inlineImageOpQueue = Promise.resolve();
+    function enqueueInlineImageOp(task) {
+        const run = inlineImageOpQueue.then(task, task);
+        inlineImageOpQueue = run.catch(() => {});
+        return run;
+    }
+    // 処理待ちの操作の見た目を、表示中の画像の上に再現する(塗りつぶし=白い四角、切り抜き=表示範囲と枠の比率の変更)
+    function applyPendingImagePreviews(container, step) {
+        if (!container || !step) return;
+        container.querySelectorAll('.pending-mask-preview').forEach(el => el.remove());
+        const ops = (appState.pendingImagePreviews || []).filter(o => o.stepId === step.id);
+        const imgEl = container.querySelector('img.main-img');
+        if (!ops.length || !imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return;
+        const layers = [{ el: imgEl, r: { x: 0, y: 0, w: 100, h: 100 } }];
+        let aspect = imgEl.naturalWidth / imgEl.naturalHeight;
+        let cropped = false;
+        let anchor = imgEl;
+        ops.forEach(o => {
+            const sel = o.sel;
+            if (o.kind === 'mask') {
+                const d = document.createElement('div');
+                d.className = 'pending-mask-preview';
+                d.style.cssText = 'position:absolute;background:#ffffff;pointer-events:none;';
+                anchor.insertAdjacentElement('afterend', d); // 画像のすぐ上・図形より下に置く
+                anchor = d;
+                layers.push({ el: d, r: { x: sel.left, y: sel.top, w: sel.width, h: sel.height } });
+            } else if (o.kind === 'crop' && sel.width > 0 && sel.height > 0) {
+                layers.forEach(L => {
+                    L.r = { x: (L.r.x - sel.left) / sel.width * 100, y: (L.r.y - sel.top) / sel.height * 100, w: L.r.w / sel.width * 100, h: L.r.h / sel.height * 100 };
+                });
+                aspect = aspect * sel.width / sel.height;
+                cropped = true;
+            }
+        });
+        layers.forEach(L => {
+            if (L.el === imgEl && !cropped) return;
+            const r = L.r;
+            L.el.style.position = 'absolute';
+            L.el.style.left = r.x + '%'; L.el.style.top = r.y + '%';
+            L.el.style.width = r.w + '%'; L.el.style.height = r.h + '%';
+            if (L.el === imgEl) { L.el.style.maxWidth = 'none'; L.el.style.boxSizing = 'border-box'; L.el.style.border = 'none'; }
+            // 枠(0〜100%)の外にはみ出る部分は見せない
+            const ins = (v) => Math.max(0, v);
+            const t = ins(-r.y) / r.h * 100, l = ins(-r.x) / r.w * 100;
+            const rr = ins(r.x + r.w - 100) / r.w * 100, bb = ins(r.y + r.h - 100) / r.h * 100;
+            L.el.style.clipPath = `inset(${t}% ${rr}% ${bb}% ${l}%)`;
+        });
+        if (cropped) {
+            const mediaArea = container.parentElement;
+            const isZoomed = appState.zoomState[step.id] && appState.zoomState[step.id].isZoomed;
+            let w, h;
+            if (isZoomed || !mediaArea) {
+                w = container.clientWidth; h = w / aspect;
+            } else {
+                const areaW = mediaArea.clientWidth, areaH = mediaArea.clientHeight;
+                if (!areaW || !areaH) return;
+                if (aspect > areaW / areaH) { w = areaW; h = areaW / aspect; } else { h = areaH; w = areaH * aspect; }
+            }
+            container.style.width = `${w}px`;
+            container.style.height = `${h}px`;
+            try { rescaleAnnotationShapes(container, step); } catch (e) { /* 見た目の調整だけなので失敗しても続行 */ }
+        }
+    }
+    function refreshPendingImagePreviews(step) {
+        const c = document.querySelector('#main-canvas-container .media-container');
+        if (c && step && appState.currentStepId === step.id) applyPendingImagePreviews(c, step);
+    }
+    // 画像Blobを読み込み、canvasに描いて変換する共通部分。draw(ctx, img, canvas) で描き方を決める
+    function renderBlobThroughCanvas(blob, sizeOf, draw) {
+        return new Promise((resolve) => {
+            const img = new Image();
+            const url = URL.createObjectURL(blob);
+            img.onload = () => {
+                URL.revokeObjectURL(url);
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                const sz = sizeOf(img);
+                canvas.width = Math.max(1, sz.w);
+                canvas.height = Math.max(1, sz.h);
+                draw(ctx, img, canvas);
+                const qKey = getCurrentQuality();
+                const setting = QUALITY_SETTINGS[qKey] || QUALITY_SETTINGS['high'];
+                canvas.toBlob((out) => resolve(out), 'image/webp', setting.jpgQ);
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+            img.src = url;
+        });
+    }
+    // 切り抜き・塗りつぶし共通: 見た目を即反映 → 順番待ち → 変換 → 本物に差し替え
+    function runInlineImageOp(step, reRenderCallback, kind, makeBlob, doneMessage) {
         const sel = appState.cropSelection;
-        const blob = step.fileBlob || step.imageBlob;
-        if (!sel || !blob) return;
-
-        const img = new Image();
-        const url = URL.createObjectURL(blob);
-        img.onload = async () => {
-            URL.revokeObjectURL(url);
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
-
-            const sourceX = (sel.left / 100) * img.naturalWidth;
-            const sourceY = (sel.top / 100) * img.naturalHeight;
-            const sourceW = (sel.width / 100) * img.naturalWidth;
-            const sourceH = (sel.height / 100) * img.naturalHeight;
-
-            canvas.width = Math.max(1, sourceW);
-            canvas.height = Math.max(1, sourceH);
-            ctx.drawImage(img, sourceX, sourceY, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
-
-            const qKey = getCurrentQuality();
-            const setting = QUALITY_SETTINGS[qKey] || QUALITY_SETTINGS['high'];
-
-            canvas.toBlob(async (croppedBlob) => {
-                if (croppedBlob) {
-                    const beforeBlob = step.fileBlob || step.imageBlob || null;
-                    if (appState.urlCache[step.id]) {
-                        URL.revokeObjectURL(appState.urlCache[step.id]);
-                        delete appState.urlCache[step.id];
-                    }
-                    step.fileBlob = croppedBlob;
-                    pushUndoAction({ type: 'image', stepId: step.id, before: beforeBlob, after: croppedBlob });
-                    await dbOp('steps', 'readwrite', s => s.put(step));
-                    clearCanvasCropSelection();
-                    reRenderCallback();
-                    await updateStorageMeter();
-                    showToast('選択範囲を切り抜きました');
+        if (!sel || !(step.fileBlob || step.imageBlob)) return Promise.resolve();
+        const op = { stepId: step.id, kind, sel: { left: sel.left, top: sel.top, width: sel.width, height: sel.height } };
+        if (!appState.pendingImagePreviews) appState.pendingImagePreviews = [];
+        appState.pendingImagePreviews.push(op);
+        clearCanvasCropSelection();
+        refreshPendingImagePreviews(step); // ★押した瞬間に仕上がりの見た目を出す
+        return enqueueInlineImageOp(async () => {
+            let newBlob = null;
+            try {
+                const blob = step.fileBlob || step.imageBlob; // 前の操作の結果を元にする
+                if (blob) newBlob = await makeBlob(blob, op.sel);
+            } catch (err) {
+                console.error('画像の変換に失敗しました:', err);
+            }
+            const idx = appState.pendingImagePreviews.indexOf(op);
+            if (idx >= 0) appState.pendingImagePreviews.splice(idx, 1);
+            if (newBlob) {
+                const beforeBlob = step.fileBlob || step.imageBlob || null;
+                if (appState.urlCache[step.id]) {
+                    URL.revokeObjectURL(appState.urlCache[step.id]);
+                    delete appState.urlCache[step.id];
                 }
-            }, 'image/webp', setting.jpgQ);
-        };
-        img.src = url;
+                step.fileBlob = newBlob;
+                pushUndoAction({ type: 'image', stepId: step.id, before: beforeBlob, after: newBlob });
+                await dbOp('steps', 'readwrite', s => s.put(step));
+            }
+            if (appState.currentStepId === step.id) {
+                await preloadStepImages(step); // ★ちらつき防止: 新しい画像を先に読み込んでから差し替える
+                reRenderCallback();
+            }
+            if (newBlob) {
+                await updateStorageMeter();
+                showToast(doneMessage);
+            } else {
+                appAlert('画像の変換に失敗しました。');
+            }
+        });
+    }
+
+    async function executeInlineCrop(step, reRenderCallback) {
+        return runInlineImageOp(step, reRenderCallback, 'crop', (blob, sel) => renderBlobThroughCanvas(blob,
+            (img) => ({ w: (sel.width / 100) * img.naturalWidth, h: (sel.height / 100) * img.naturalHeight }),
+            (ctx, img, canvas) => {
+                const sourceX = (sel.left / 100) * img.naturalWidth;
+                const sourceY = (sel.top / 100) * img.naturalHeight;
+                const sourceW = (sel.width / 100) * img.naturalWidth;
+                const sourceH = (sel.height / 100) * img.naturalHeight;
+                ctx.drawImage(img, sourceX, sourceY, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
+            }), '選択範囲を切り抜きました');
     }
 
     async function executeInlineMask(step, reRenderCallback) {
-        const sel = appState.cropSelection;
-        const blob = step.fileBlob || step.imageBlob;
-        if (!sel || !blob) return;
-
-        const img = new Image();
-        const url = URL.createObjectURL(blob);
-        img.onload = async () => {
-            URL.revokeObjectURL(url);
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
-
-            canvas.width = img.naturalWidth;
-            canvas.height = img.naturalHeight;
-            ctx.drawImage(img, 0, 0);
-
-            ctx.fillStyle = '#ffffff';
-            const maskX = (sel.left / 100) * img.naturalWidth;
-            const maskY = (sel.top / 100) * img.naturalHeight;
-            const maskW = (sel.width / 100) * img.naturalWidth;
-            const maskH = (sel.height / 100) * img.naturalHeight;
-            ctx.fillRect(maskX, maskY, maskW, maskH);
-
-            const qKey = getCurrentQuality();
-            const setting = QUALITY_SETTINGS[qKey] || QUALITY_SETTINGS['high'];
-
-            canvas.toBlob(async (maskedBlob) => {
-                if (maskedBlob) {
-                    const beforeBlob = step.fileBlob || step.imageBlob || null;
-                    if (appState.urlCache[step.id]) {
-                        URL.revokeObjectURL(appState.urlCache[step.id]);
-                        delete appState.urlCache[step.id];
-                    }
-                    step.fileBlob = maskedBlob;
-                    pushUndoAction({ type: 'image', stepId: step.id, before: beforeBlob, after: maskedBlob });
-                    await dbOp('steps', 'readwrite', s => s.put(step));
-                    clearCanvasCropSelection();
-                    reRenderCallback();
-                    await updateStorageMeter();
-                    showToast('選択範囲を塗りつぶしました');
-                }
-            }, 'image/webp', setting.jpgQ);
-        };
-        img.src = url;
+        return runInlineImageOp(step, reRenderCallback, 'mask', (blob, sel) => renderBlobThroughCanvas(blob,
+            (img) => ({ w: img.naturalWidth, h: img.naturalHeight }),
+            (ctx, img) => {
+                ctx.drawImage(img, 0, 0);
+                ctx.fillStyle = '#ffffff';
+                const maskX = (sel.left / 100) * img.naturalWidth;
+                const maskY = (sel.top / 100) * img.naturalHeight;
+                const maskW = (sel.width / 100) * img.naturalWidth;
+                const maskH = (sel.height / 100) * img.naturalHeight;
+                ctx.fillRect(maskX, maskY, maskW, maskH);
+            }), '選択範囲を塗りつぶしました');
     }
 
     async function executeInlineCopy() {
@@ -17172,7 +17290,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     result.set(t.id, adjustMonthlyOccurrence(t.recurrenceNominalAt, r));
                 } else if (r.type === 'business' && r.seriesId && idx > 1) {
                     const prev = bySeries.get(`${r.seriesId}#${idx - 1}`);
-                    const base = prev && (prev.scheduledAt || prev.completedAt);
+                    const base = prev && ((typeof prev.recurrenceBaseAt === 'number' && prev.recurrenceBaseAt) || prev.scheduledAt || prev.completedAt); // ★変更: 「この回だけ」動かした回は本来の日付
                     if (base) {
                         const next = computeNextRecurrenceDate({ ...r, occurrenceIndex: idx - 1 }, base);
                         if (next !== null) result.set(t.id, next);
@@ -17422,6 +17540,37 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         return base;
     }
 
+    // ★追加: 「この回だけ日付を変える」（繰り返しTODOの今回分だけ、臨時に別の日にする）。
+    // 今回分の予定日(scheduledAt)だけを動かし、本来の日付を recurrenceBaseAt に残す。次回分は本来の日付から数える。
+    // 対象は、未完了で予定日がある、単日の繰り返しTODO（期間の繰り返しは対象外）
+    function canMoveRecurringOnce(todo) {
+        return !!(todo && !todo.done && todo.recurrence && todo.recurrence.type && todo.recurrence.type !== 'none'
+            && typeof todo.scheduledAt === 'number' && !(todo.periodStart && todo.periodEnd));
+    }
+    function isMonthlyAdjustedSingle(r) {
+        return !!(r && r.type === 'monthly' && !(r.dayOfMonthEnd && r.dayOfMonthEnd !== r.dayOfMonth) && hasMonthlyAdjustment(r));
+    }
+    // 次回を数える基準の日付（本来の日付）。休日補正つきの毎月は、補正前の日付
+    function recurrenceOriginalBase(todo) {
+        if (typeof todo.recurrenceBaseAt === 'number') return todo.recurrenceBaseAt;
+        return (isMonthlyAdjustedSingle(todo.recurrence) && todo.recurrenceNominalAt) || todo.scheduledAt;
+    }
+    // 画面に出す「本来の日付」（休日補正つきの毎月は、補正後の日付）
+    function recurrenceOriginalShownDate(todo) {
+        const base = recurrenceOriginalBase(todo);
+        return isMonthlyAdjustedSingle(todo.recurrence) ? adjustMonthlyOccurrence(base, todo.recurrence) : base;
+    }
+    // 編集画面の保存時に呼ぶ。「この回だけ」として処理したら true（繰り返し・期間は変えない）。それ以外は false
+    function applyRecurringOnceMove(todo, scheduledAt, onceOnly) {
+        if (!onceOnly || !scheduledAt || !canMoveRecurringOnce(todo)) return false;
+        const base = recurrenceOriginalBase(todo);
+        const shownOriginal = recurrenceOriginalShownDate(todo);
+        todo.scheduledAt = scheduledAt;
+        if (scheduledAt === shownOriginal) delete todo.recurrenceBaseAt; // 本来の日付に戻したら、変更の印を外す
+        else todo.recurrenceBaseAt = base;
+        return true;
+    }
+
     // ★追加: 完了にした瞬間、繰り返し設定があれば次回分のTODOを自動生成する（今回分は完了のまま残す）
     // ★修正: 期間(periodStart〜periodEnd)が設定されているTODOに繰り返しを設定した場合、次回分も同じ長さの
     // 期間として引き継がれるようにする（例: 3日間の期間→次回も自動的に3日間の期間になる）
@@ -17436,7 +17585,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             // ★追加: 毎月(単日)で「休日なら前/次の営業日」を設定している場合は、補正前の本来の日付(recurrenceNominalAt)を基準に次を計算する
             // （補正で前の月にずれた日付を基準にすると、次の月の計算が狂うため）
             const monthlyAdjust = recurrence.type === 'monthly' && !isMonthlyPeriod && hasMonthlyAdjustment(recurrence);
-            const baseDate = hasPeriod ? todo.periodStart : ((monthlyAdjust && todo.recurrenceNominalAt) || todo.scheduledAt || todo.completedAt || Date.now());
+            const baseDate = hasPeriod ? todo.periodStart : ((typeof todo.recurrenceBaseAt === 'number' && todo.recurrenceBaseAt) || (monthlyAdjust && todo.recurrenceNominalAt) || todo.scheduledAt || todo.completedAt || Date.now()); // ★変更: 「この回だけ」動かした回は、本来の日付から次を数える
             const nominalNextMs = computeNextRecurrenceDate(recurrence, baseDate);
             if (nominalNextMs === null) return; // 終了条件に達した、またはリストを使い切った
             const nextMs = monthlyAdjust ? adjustMonthlyOccurrence(nominalNextMs, recurrence) : nominalNextMs;
@@ -17641,6 +17790,12 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 <div style="font-size:11px; color:#999; margin-top:4px;">予定の日時です。空なら、登録した日に出ます。</div>
             </div>
 
+            <!-- ★追加: 繰り返しTODOの「この回だけ日付を変える」。次回からは本来の日付をもとに数える -->
+            <div id="recurrence-once-row" style="display:none; margin:-4px 0 12px; padding:6px 8px; background:#fff8e6; border:1px solid #f0d9a0; border-radius:6px;">
+                <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:bold;"><input type="checkbox" id="recurrence-once" style="margin:0;">この回だけ日付を変える</label>
+                <div id="recurrence-once-note" style="font-size:11px; color:#8a6d1f; margin-top:3px;"></div>
+            </div>
+
             <div id="recurrence-color-row" style="display:none; margin-bottom:12px;">
                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
                     <label style="font-weight:bold;">タグ <span style="font-weight:normal; font-size:11px; color:#888;">（複数可。帯は先頭のタグの色）</span></label>
@@ -17655,6 +17810,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 <div id="recurrence-tag-manage" style="display:none; margin-top:8px; padding:8px; border:1px solid #ddd; border-radius:6px; max-height:220px; overflow:auto;"></div>
             </div>
 
+            <div id="recurrence-rule-area"><!-- ★追加: 繰り返しのルール部分（「この回だけ」の時は変更できないようにする） -->
             <label style="display:block; font-weight:bold; margin-bottom:4px;">繰り返しタイプ</label>
             <select id="recurrence-type" style="width:100%; padding:6px; border:1px solid #ccc; border-radius:4px; margin-bottom:12px; box-sizing:border-box;">
                 <option value="none">繰り返さない</option>
@@ -17728,6 +17884,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 <input type="date" id="recurrence-end-date" style="display:none; width:100%; padding:6px; border:1px solid #ccc; border-radius:4px; box-sizing:border-box;">
                 <input type="number" id="recurrence-end-count" min="1" placeholder="回数" style="display:none; width:100%; padding:6px; border:1px solid #ccc; border-radius:4px; box-sizing:border-box;">
             </div>
+            </div><!-- /recurrence-rule-area -->
 
             <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
                 <button id="recurrence-cancel-btn" type="button" class="popup-btn">キャンセル</button>
@@ -17883,7 +18040,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             const dtInputEl = popup.querySelector('#recurrence-datetime');
             const withDatetime = dtRowEl.style.display !== 'none';
             const chosenScheduledAt = (withDatetime && dtInputEl.value) ? new Date(dtInputEl.value).getTime() : null;
-            if (chosenScheduledAt) popup.dataset.anchorDate = String(chosenScheduledAt); // 日時を選んだときは、それを繰り返しの起点にする
+            const onceOnly = popup.querySelector('#recurrence-once-row').style.display !== 'none' && popup.querySelector('#recurrence-once').checked; // ★追加
+            if (onceOnly && !chosenScheduledAt) { appAlert('「この回だけ日付を変える」ときは、日時を入れてください'); return; }
+            if (chosenScheduledAt && !onceOnly) popup.dataset.anchorDate = String(chosenScheduledAt); // 日時を選んだときは、それを繰り返しの起点にする（★変更: 「この回だけ」の時は起点を変えない）
             let recurrence = null;
             let periodStart = null;
             let periodEnd = null;
@@ -17903,7 +18062,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                     periodEnd = e;
                 }
             } else {
-                recurrence = { type, occurrenceIndex: 1, anchorDate: popup.dataset.anchorDate ? Number(popup.dataset.anchorDate) : Date.now() };
+                recurrence = { type, occurrenceIndex: Math.max(1, parseInt(popup.dataset.occurrenceIndex, 10) || 1), anchorDate: popup.dataset.anchorDate ? Number(popup.dataset.anchorDate) : Date.now() }; // ★修正: 何回目かを引き継ぐ
                 recurrence.seriesId = popup.dataset.seriesId || generateId(); // ★追加: 同じ繰り返しから生まれたTODO群を束ねるID（編集時は既存のものを引き継ぐ）
                 if (type === 'daily' || type === 'weekly' || type === 'monthly' || type === 'business') {
                     recurrence.interval = Math.max(1, parseInt(popup.querySelector('#recurrence-interval').value, 10) || 1);
@@ -17938,7 +18097,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             }
             const cb = recurrenceModalOnSave;
             closeRecurrenceModal();
-            if (cb) cb({ recurrence, periodStart, periodEnd, scheduledAt: chosenScheduledAt, tags: chosenTagIds.slice() });
+            if (cb) cb({ recurrence, periodStart, periodEnd, scheduledAt: chosenScheduledAt, tags: chosenTagIds.slice(), onceOnly }); // ★変更: onceOnly=この回だけ日付を変える
         });
 
         // 開いた時に外から状態を差し込めるよう、公開関数をpopupに紐づけておく
@@ -18066,6 +18225,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             // ★修正: 新規設定時（recurrenceが無い場合）も、呼び出し元から渡された日時（TODOの予定日時など）を
             // 起点として使えるようにする（以前はここで常にDate.now()に上書きされ、外から指定しても無視されていた）
             popup.dataset.seriesId = (recurrence && recurrence.seriesId) || ''; // ★追加: 編集時は既存のシリーズIDを引き継ぐ（無ければ保存時に新規発行）
+            popup.dataset.occurrenceIndex = String((recurrence && recurrence.occurrenceIndex) || 1); // ★修正: 編集時は何回目かを引き継ぐ（1に戻ると次回分が作られなくなるため）
             popup.dataset.anchorDate = String((recurrence && recurrence.anchorDate) || fallbackAnchorDate || Date.now());
             // ★追加: 日時の欄（呼び出し元が withDatetime を指定したときだけ表示）
             const withDt = !!(state && state.withDatetime);
@@ -18078,8 +18238,30 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             renderTagNewColors();
             renderTagChips();
             popup.querySelector('h3').textContent = withDt ? '日付・期間・繰り返し' : '繰り返し設定';
+            // ★追加: 編集中のTODOが繰り返しの予定なら「この回だけ日付を変える」を出す（すでに変更中なら、チェック済みで開く）
+            const onceTodo = withDt && state && state.onceTodo;
+            const onceRow = popup.querySelector('#recurrence-once-row');
+            const onceCb = popup.querySelector('#recurrence-once');
+            if (onceTodo && canMoveRecurringOnce(onceTodo)) {
+                onceRow.style.display = 'block';
+                onceCb.checked = typeof onceTodo.recurrenceBaseAt === 'number';
+                popup.querySelector('#recurrence-once-note').textContent = `次回からは本来の日付（${formatMonthDayLabel(recurrenceOriginalShownDate(onceTodo))}）をもとに数えます。繰り返しの設定は変わりません。`;
+            } else {
+                onceRow.style.display = 'none';
+                onceCb.checked = false;
+            }
+            refreshOnceArea();
             refreshVisibility();
         };
+        // ★追加: 「この回だけ」の時は、繰り返しのルール部分を変更できないようにする
+        function refreshOnceArea() {
+            const on = popup.querySelector('#recurrence-once-row').style.display !== 'none' && popup.querySelector('#recurrence-once').checked;
+            const area = popup.querySelector('#recurrence-rule-area');
+            area.style.opacity = on ? '0.45' : '';
+            area.style.pointerEvents = on ? 'none' : '';
+            area.querySelectorAll('input, select, button').forEach(el => { el.disabled = on; });
+        }
+        popup.querySelector('#recurrence-once').addEventListener('change', refreshOnceArea);
 
         return popup;
     }
@@ -18160,6 +18342,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             labels.push({ text: `期間: ${formatMonthDayLabel(todo.periodStart)}〜${formatMonthDayLabel(todo.periodEnd)}`, color: '#0056b3' });
         } else if (!todo.done && todo.scheduledAt) {
             labels.push({ text: `予定: ${formatMonthDayLabel(todo.scheduledAt)}`, color: '#0056b3' });
+            if (typeof todo.recurrenceBaseAt === 'number' && todo.recurrence) labels.push({ text: `この回だけ変更（本来は${formatMonthDayLabel(recurrenceOriginalShownDate(todo))}）`, color: '#b26a00' }); // ★追加
         }
         if (todo.done && hasPeriod) {
             // ★修正: 期間指定TODOが完了した時、これまでは実際の完了日時がどこにも表示されなかったため、
@@ -18208,7 +18391,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
             const monthlyAdjust = rec.type === 'monthly' && hasMonthlyAdjustment(rec);
             const adjustMarginMs = (14 + 2 * (rec.businessDaysBefore || 0)) * 24 * 60 * 60 * 1000; // 前の営業日へずれる分の余裕
             let idx = rec.occurrenceIndex || 1;
-            let baseMs = (monthlyAdjust && latest.recurrenceNominalAt) || latest.scheduledAt || latest.createdAt;
+            let baseMs = (typeof latest.recurrenceBaseAt === 'number' && latest.recurrenceBaseAt) || (monthlyAdjust && latest.recurrenceNominalAt) || latest.scheduledAt || latest.createdAt; // ★変更: 「この回だけ」動かした回は、本来の日付から数える
             if (!baseMs) return;
             for (let i = 0; i < 4000; i++) { // 毎日の繰り返しを何年も先まで見ても、止まるように上限を設ける
                 const nominal = computeNextRecurrenceDate({ ...rec, occurrenceIndex: idx }, baseMs);
@@ -19983,13 +20166,16 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
         dateIcon.title = scheduleParts.length > 0 ? scheduleParts.join(' ／ ') + '（クリックで変更）' : '日付・期間・繰り返しを設定（クリック）';
         dateIcon.style.cssText = `cursor:pointer; flex-shrink:0; display:flex; color:${scheduleParts.length > 0 ? '#0056b3' : '#bbb'};`;
         dateIcon.addEventListener('click', () => {
-            openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, tags: todo.tags, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt, tags }) => {
+            openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, tags: todo.tags, withDatetime: true, onceTodo: todo }, async ({ recurrence, periodStart, periodEnd, scheduledAt, tags, onceOnly }) => {
                 try {
                     { const tg = normalizeTodoTagIds(tags); if (tg.length) { todo.tags = tg; delete todo.color; } else delete todo.tags; } // ★変更: タグ（付けたら、以前の帯の色は外す）
+                    if (!applyRecurringOnceMove(todo, scheduledAt, onceOnly)) { // ★追加: 「この回だけ日付を変える」なら、予定日だけ動かす
+                    delete todo.recurrenceBaseAt; // ★追加: 通常の変更では「この回だけ」の印を外す（次回はこの日付から数える）
                     todo.recurrence = recurrence;
                     todo.periodStart = periodStart;
                     todo.periodEnd = periodEnd;
                     todo.scheduledAt = (periodStart && periodEnd) ? null : scheduledAt; // 期間を設定したら単日の予定は解除する（表示の混在防止）
+                    }
                     await dbOp('calendarTodos', 'readwrite', s => s.put(todo));
                     await onChanged();
                 } catch (err) {
@@ -20717,6 +20903,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 if (calendarTodoTab === 'upcoming') return !t.done && !isTodoDueForPendingList(t);
                 return !t.done && isTodoDueForPendingList(t);
             });
+            await ensureCalendarSettingsLoaded(); // ★追加: タグを表示するため、タグの一覧を読み込んでおく
             syncTodoDoneSearchRows();
             listEl.innerHTML = '';
             if (calendarTodoTab === 'trash') { // ★追加: ゴミ箱タブ
@@ -20807,13 +20994,16 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 dateIcon.title = scheduleParts.length > 0 ? scheduleParts.join(' ／ ') + '（クリックで変更）' : '日付・期間・繰り返しを設定（クリック）';
                 dateIcon.style.cssText = `cursor:pointer; flex-shrink:0; display:flex; color:${scheduleParts.length > 0 ? '#0056b3' : '#bbb'};`;
                 dateIcon.addEventListener('click', () => {
-                    openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, tags: todo.tags, withDatetime: true }, async ({ recurrence, periodStart, periodEnd, scheduledAt, tags }) => {
+                    openRecurrenceModal({ recurrence: todo.recurrence, periodStart: todo.periodStart, periodEnd: todo.periodEnd, scheduledAt: todo.scheduledAt, tags: todo.tags, withDatetime: true, onceTodo: todo }, async ({ recurrence, periodStart, periodEnd, scheduledAt, tags, onceOnly }) => {
                         try {
                             { const tg = normalizeTodoTagIds(tags); if (tg.length) { todo.tags = tg; delete todo.color; } else delete todo.tags; } // ★変更: タグ（付けたら、以前の帯の色は外す）
+                            if (!applyRecurringOnceMove(todo, scheduledAt, onceOnly)) { // ★追加: 「この回だけ日付を変える」なら、予定日だけ動かす
+                            delete todo.recurrenceBaseAt; // ★追加: 通常の変更では「この回だけ」の印を外す
                             todo.recurrence = recurrence;
                             todo.periodStart = periodStart;
                             todo.periodEnd = periodEnd;
                             todo.scheduledAt = (periodStart && periodEnd) ? null : scheduledAt;
+                            }
                             await dbOp('calendarTodos', 'readwrite', s => s.put(todo));
                             await renderQuickTodoListPopup();
                             repositionQuickTodoListPopup();
@@ -20826,6 +21016,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
                 });
                 row.appendChild(dateIcon);
 
+                todoTagsOf(todo).forEach(tg => { const p = buildTodoTagPill(tg); p.classList.add('in-row'); row.appendChild(p); }); // ★追加: タグ（TODO名の左）
                 const label = document.createElement('span');
                 label.textContent = todo.text;
                 // ★変更: クリックで全文表示(折り返し)に切り替えられるようにする
@@ -20900,6 +21091,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([document.
     function quickTodoListOutsideClickHandler(e) {
         const popup = document.getElementById('quick-todo-list-popup');
         const btn = document.getElementById('quick-todo-list-btn');
+        // ★追加: 一覧から開いた編集画面(日付・繰り返し・タグ)や確認ポップアップ・お知らせの中の操作では閉じない。
+        // 画面の作り直しで外れた要素(isConnected=false)のクリックも、外側のクリックとは見なさない
+        const t = e.target;
+        if (t && t.isConnected === false) return;
+        if (t && t.closest && t.closest('#recurrence-popup, #delete-popup, .app-alert-overlay')) return;
         if (popup && popup.style.display !== 'none' && !popup.contains(e.target) && !(btn && btn.contains(e.target))) {
             closeQuickTodoListPopup();
         }
